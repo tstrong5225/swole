@@ -31,8 +31,6 @@ Prisma: `DATABASE_URL=postgresql://u:p@localhost/x npx prisma validate`.
 ## Results
 lint, typecheck, vitest (23 tests), build, Playwright (3 tests, Pixel 7): all pass.
 
-## Known gaps / next
-Logger/history (C), exercise history section (placeholder now), service worker/offline (D).
 
 ## C1b: Codex review fixes (data layer)
 Fixed 13 findings (tests in tests/unit/review-c1): per-key serialized autosave with synchronous start on pagehide; weight+unit persisted together; addSet rejects finished workouts; finish keeps note/RPE-only sets; completion needs positive integer reps; previous set ordered by completedAt; autofill checks sibling entries; recents ignore deleted workouts; history best-set ignores tombstones, ranks fallback by kg then reps; DST-safe day ties; stale wake-lock grants released.
@@ -41,3 +39,14 @@ Fixed 13 findings (tests in tests/unit/review-c1): per-key serialized autosave w
 - Workout tab (start card + last-workout card / active workout screen), resume banner on other tabs, full-screen exercise picker (recents first, create-custom returns to the workout and adds the exercise), exercise cards with set rows (type menu, previous-copy, type-adaptive inputs, done w/ inline refusal, remove set), global sticky rest timer (`meta` endsAt, vibrate, -15/+15/Skip), wake lock, Settings (rest default, lbs/kg), exercise History section (best set + est. 1RM, Jump to date), History tab + read-only `/history/view?id=`, delete workout.
 - New lib: `summaries.ts` (finished-workout list, workout detail), `useSettings.ts`. Tests: vitest 76, Playwright 5 (+1 screenshots, `SCREENSHOTS=1`, writes `screenshots/`).
 - Decisions: "Previous" is one value per exercise (not per set index); distance exercises leave distanceUnit null (updateSet has no distanceUnit); row unit label uses the set's own unit; finishing doesn't confirm.
+
+## C2 review fixes (Codex, 8 findings, all fixed - commit 7a31d74)
+SetRow: invalid draft blocked + inline error and pending save cancelled; Copy-Previous drains pending writes and writes values+unit together; stored unit shown beside weight input and in aria-label; synchronous in-flight guard on Done; rest timer expiry is compare-and-clear and +/-15s applies to the persisted value in a tx; shared `Modal` (focus trap, focus restore, Escape, scroll lock) for Dialog + ExercisePicker; delete-workout double-submit guard; e2e polls persisted state instead of a fixed wait.
+
+## Current results (after C2 fixes)
+lint, typecheck, build green. Vitest 79 tests (12 files). Playwright (Pixel 7) 5 passed + screenshots spec. Screenshots: `screenshots/{exercise-library,workout-rest-timer,exercise-history,history-tab}.png` (`SCREENSHOTS=1 npx playwright test tests/e2e/screenshots.spec.ts`).
+
+## Known gaps / next
+- Not covered by tests: modal Tab trap/focus restore/scroll lock; delete and Done double-tap guards.
+- Chunk D (not started): service worker + offline reload test, then sync (Neon), auth that can add users (userId already on every row), export/restore, Strong importer (behind NEXT_PUBLIC_FEATURE_STRONG_IMPORT, needs Tyler's CSV), charts, deploy.
+- Deploy blockers (Tyler): GitHub repo (gh not logged in on the box; the GitHub connector cannot create repos), Neon account + DATABASE_URL, Vercel project (box VERCEL_TOKEN only reaches team phoenix-performance / pffl-web).

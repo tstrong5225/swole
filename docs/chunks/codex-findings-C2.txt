@@ -1,0 +1,15 @@
+1. **High** [SetRow.tsx:48](/workspace/swole/src/components/SetRow.tsx:48) — Invalid text stays visible while autosave retains the last valid value. Entering `abc` over a saved weight and tapping Done can complete the set with the old weight. Validate the visible draft before completion, show an inline field error, and supersede pending saves when the draft becomes invalid.
+
+2. **Medium** [SetRow.tsx:56](/workspace/swole/src/components/SetRow.tsx:56) — Copy Previous bypasses the autosave queue. A pending edit can overwrite the copied value after the UI shows the copy, potentially pairing the edited number with the copied weight unit. Drain pending writes before copying, then save values and units together.
+
+3. **Medium** [SetRow.tsx:89](/workspace/swole/src/components/SetRow.tsx:89) — Filled weight inputs hide their unit placeholder, and assist inputs never show a unit. After switching to kg, editing a prefilled lbs set silently records pounds. Show the stored unit beside the input and expose it in the accessible name.
+
+4. **Medium** [SetRow.tsx:69](/workspace/swole/src/components/SetRow.tsx:69) — Two taps before the live query updates can complete the same set twice and restart rest. Use a synchronous pending guard and disable Done until the operation settles.
+
+5. **Medium** [RestTimerBar.tsx:32](/workspace/swole/src/components/RestTimerBar.tsx:32) — Expiry can delete a replacement timer written before the live query catches up. Rapid adjustment taps can also reuse the same stale timestamp. Compare and clear atomically on expiry, and apply deltas to the current persisted value in a transaction.
+
+6. **Medium** [Dialog.tsx:37](/workspace/swole/src/components/Dialog.tsx:37), [ExercisePicker.tsx:29](/workspace/swole/src/components/ExercisePicker.tsx:29) — Keyboard focus can escape the overlays, background scrolling remains enabled, and the picker lacks Escape handling. Use a shared modal primitive with focus containment, focus restoration, Escape, and scroll locking.
+
+7. **Medium** [WorkoutView.tsx:73](/workspace/swole/src/components/WorkoutView.tsx:73) — Delete remains enabled while awaiting IndexedDB, allowing duplicate delete calls and navigation. Guard submission and disable Delete until it settles.
+
+8. **Low** [workout.spec.ts:46](/workspace/swole/tests/e2e/workout.spec.ts:46) — A fixed 400 ms wait can race persistence before reload. Poll IndexedDB for the expected name and notes before reloading.
