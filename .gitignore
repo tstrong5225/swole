@@ -44,3 +44,10 @@ next-env.d.ts
 !.env.example
 /test-results/
 /playwright-report/
+
+# local
+/test-results/
+/playwright-report/
+*.tsbuildinfo
+docs/*.out
+docs/*.err
