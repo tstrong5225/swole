@@ -4,10 +4,19 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, newRow, touch } from "@/lib/db";
+import { db } from "@/lib/db";
 import { TYPE_LABELS, validateName } from "@/lib/exercises";
+import {
+  addCustomEquipment,
+  createCustomExercise,
+  isEditable,
+  LibraryError,
+  NOT_EDITABLE_MESSAGE,
+  updateCustomExercise,
+} from "@/lib/exerciseOps";
 import { useSeeded } from "@/lib/useSeeded";
-import type { Exercise, ExerciseType } from "@/lib/types";
+import { SeedError } from "./SeedError";
+import type { ExerciseType } from "@/lib/types";
 
 const field = "h-12 w-full rounded-xl border border-border bg-surface px-3 text-base text-fg";
 const ADD = "__add__";
@@ -52,7 +61,8 @@ function MusclePicker({
 export function ExerciseForm() {
   const editId = useSearchParams().get("id");
   const router = useRouter();
-  const ready = useSeeded() === "ready";
+  const seeded = useSeeded();
+  const ready = seeded.status === "ready";
   const equipment = useLiveQuery(
     () => (ready ? db.equipment.filter((e) => e.deletedAt === null).sortBy("name") : []),
     [ready],
@@ -76,11 +86,13 @@ export function ExerciseForm() {
   const [equipError, setEquipError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(!editId);
   const [notEditable, setNotEditable] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!editId || !ready) return;
     void db.exercise.get(editId).then((e) => {
-      if (!e || e.source !== "custom") setNotEditable(true);
+      if (!isEditable(e)) setNotEditable(true);
       else {
         setName(e.name);
         setType(e.type);
@@ -92,12 +104,13 @@ export function ExerciseForm() {
     });
   }, [editId, ready]);
 
+  if (seeded.status === "error") return <SeedError retry={seeded.retry} />;
   if (!ready || !loaded || !equipment || !muscles || !all)
     return <p role="status" className="text-muted">Loading exercise library...</p>;
   if (notEditable)
     return (
-      <p>
-        Only custom exercises can be edited. <Link href="/exercises" className="text-accent">Back</Link>
+      <p role="alert">
+        {NOT_EDITABLE_MESSAGE} <Link href="/exercises" className="text-accent">Back</Link>
       </p>
     );
 
@@ -110,48 +123,41 @@ export function ExerciseForm() {
     set(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
   async function addEquipment() {
-    const n = (newEquip ?? "").trim();
-    if (!n) return setEquipError("Equipment name is required.");
-    const dupe = equipment!.find((e) => e.name.toLowerCase() === n.toLowerCase());
-    if (dupe) {
-      setEquipmentId(dupe.id);
-    } else {
-      const row = newRow({ name: n, source: "custom" as const });
-      await db.equipment.add(row);
+    if (pending) return;
+    setPending(true);
+    try {
+      const row = await addCustomEquipment(newEquip ?? "");
       setEquipmentId(row.id);
+      setNewEquip(null);
+      setEquipError(null);
+    } catch (e) {
+      setEquipError(e instanceof LibraryError ? e.message : "Could not save equipment.");
+    } finally {
+      setPending(false);
     }
-    setNewEquip(null);
-    setEquipError(null);
   }
 
   async function save(ev: React.FormEvent) {
     ev.preventDefault();
     setSubmitted(true);
-    if (invalid) return;
+    if (invalid || pending) return;
+    setPending(true);
+    setSaveError(null);
     const fields = {
-      name: name.trim(),
+      name,
       type,
       equipmentId,
       primaryMuscleIds: primary,
       secondaryMuscleIds: secondary.filter((m) => !primary.includes(m)),
     };
-    if (editId) {
-      await touch(db.exercise, editId, fields);
-      router.push(`/exercise?id=${encodeURIComponent(editId)}`);
-    } else {
-      const row = newRow<Omit<Exercise, "id" | "userId" | "createdAt" | "updatedAt" | "deletedAt">>({
-        ...fields,
-        category: "strength",
-        level: null,
-        force: null,
-        mechanic: null,
-        instructions: [],
-        source: "custom",
-        seedId: null,
-        archived: false,
-      });
-      await db.exercise.add(row);
-      router.push(`/exercise?id=${encodeURIComponent(row.id)}`);
+    try {
+      let id = editId;
+      if (editId) await updateCustomExercise(editId, fields);
+      else id = (await createCustomExercise(fields)).id;
+      router.push(`/exercise?id=${encodeURIComponent(id!)}`);
+    } catch (e) {
+      setSaveError(e instanceof LibraryError ? e.message : "Could not save the exercise. Try again.");
+      setPending(false);
     }
   }
 
@@ -210,7 +216,7 @@ export function ExerciseForm() {
             }}
             className={field}
           />
-          <button type="button" onClick={() => void addEquipment()} className="h-12 shrink-0 rounded-xl bg-accent px-4 font-semibold text-accent-fg">
+          <button type="button" disabled={pending} onClick={() => void addEquipment()} className="h-12 disabled:opacity-50 shrink-0 rounded-xl bg-accent px-4 font-semibold text-accent-fg">
             Add
           </button>
         </div>
@@ -236,8 +242,13 @@ export function ExerciseForm() {
         disabled={primary}
       />
 
-      <button type="submit" className="mt-8 h-14 w-full rounded-xl bg-accent text-lg font-semibold text-accent-fg active:opacity-80">
-        {editId ? "Save changes" : "Save exercise"}
+      {saveError && <p role="alert" className="mt-4 text-sm text-red-400">{saveError}</p>}
+      <button
+        type="submit"
+        disabled={pending}
+        className="mt-8 h-14 w-full rounded-xl bg-accent text-lg font-semibold text-accent-fg active:opacity-80 disabled:opacity-50"
+      >
+        {pending ? "Saving…" : editId ? "Save changes" : "Save exercise"}
       </button>
     </form>
   );

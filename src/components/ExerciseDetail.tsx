@@ -2,16 +2,20 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
+import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, touch } from "@/lib/db";
+import { db } from "@/lib/db";
+import { LibraryError, setExerciseArchived } from "@/lib/exerciseOps";
 import { TYPE_LABELS } from "@/lib/exercises";
 import { useSeeded } from "@/lib/useSeeded";
+import { SeedError } from "./SeedError";
 
 export function ExerciseDetail() {
   const id = useSearchParams().get("id") ?? "";
   const router = useRouter();
   const seeded = useSeeded();
-  const ready = seeded === "ready";
+  const ready = seeded.status === "ready";
+  const [error, setError] = useState<string | null>(null);
   const data = useLiveQuery(async () => {
     if (!ready || !id) return null;
     const exercise = await db.exercise.get(id);
@@ -21,6 +25,7 @@ export function ExerciseDetail() {
     return { exercise, equipment, muscles: new Map(ms.filter(Boolean).map((m) => [m!.id, m!.name])) };
   }, [ready, id]);
 
+  if (seeded.status === "error") return <SeedError retry={seeded.retry} />;
   if (!ready || data === undefined) return <p role="status" className="text-muted">Loading exercise library...</p>;
   const ex = data?.exercise;
   if (!ex || ex.deletedAt !== null)
@@ -33,13 +38,14 @@ export function ExerciseDetail() {
   const names = (ids: string[]) => ids.map((m) => data.muscles.get(m)).filter(Boolean).join(", ") || "—";
   const custom = ex.source === "custom";
 
-  async function archive() {
-    if (!confirm(`Archive "${ex!.name}"? It will be hidden from the library; history is kept.`)) return;
-    await touch(db.exercise, ex!.id, { archived: true });
-    router.push("/exercises");
-  }
-  async function unarchive() {
-    await touch(db.exercise, ex!.id, { archived: false });
+  async function setArchived(archived: boolean) {
+    if (archived && !confirm(`Archive "${ex!.name}"? It will be hidden from the library; history is kept.`)) return;
+    try {
+      await setExerciseArchived(ex!.id, archived);
+      if (archived) router.push("/exercises");
+    } catch (e) {
+      setError(e instanceof LibraryError ? e.message : "Could not update the exercise.");
+    }
   }
 
   return (
@@ -66,16 +72,17 @@ export function ExerciseDetail() {
             Edit
           </Link>
           {ex.archived ? (
-            <button type="button" onClick={() => void unarchive()} className="h-12 flex-1 rounded-xl border border-border bg-surface font-medium">
+            <button type="button" onClick={() => void setArchived(false)} className="h-12 flex-1 rounded-xl border border-border bg-surface font-medium">
               Unarchive
             </button>
           ) : (
-            <button type="button" onClick={() => void archive()} className="h-12 flex-1 rounded-xl border border-border bg-surface font-medium text-red-400">
+            <button type="button" onClick={() => void setArchived(true)} className="h-12 flex-1 rounded-xl border border-border bg-surface font-medium text-red-400">
               Archive
             </button>
           )}
         </div>
       )}
+      {error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
       {ex.instructions.length > 0 && (
         <details className="mt-4 rounded-2xl border border-border bg-surface p-4" open>
           <summary className="cursor-pointer font-semibold">Instructions</summary>

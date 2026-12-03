@@ -54,6 +54,17 @@ export class SwoleDB extends Dexie {
       settings: "id, &userId, [userId+updatedAt]",
       meta: "key",
     });
+    // v3: explicit userModified marker (replaces the updatedAt > createdAt heuristic).
+    this.version(3)
+      .stores({})
+      .upgrade(async (tx) => {
+        for (const name of ["exercise", "equipment", "muscle"] as const) {
+          await tx.table(name).toCollection().modify((r: Record<string, unknown>) => {
+            r.userModified =
+              r.source === "custom" || (r.updatedAt as number) > (r.createdAt as number) || r.deletedAt != null;
+          });
+        }
+      });
   }
 }
 

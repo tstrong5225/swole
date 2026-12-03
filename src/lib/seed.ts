@@ -3,7 +3,7 @@ import { db, ensureSettings, LOCAL_USER_ID, type SwoleDB } from "./db";
 import type { Equipment, Exercise, ExerciseType, Muscle, SyncFields } from "./types";
 
 /** Bump when public/seed/*.json changes so devices re-run the (non-clobbering) upsert. */
-export const SEED_VERSION = 1;
+export const SEED_VERSION = 2;
 const META_KEY = "seedVersion";
 
 export interface SeedExercise {
@@ -44,11 +44,11 @@ export async function fetchSeedData(): Promise<SeedData> {
 }
 
 /** A row the user has touched (edited, archived, soft-deleted) or created themselves. */
-function isUserOwned(row: (SyncFields & { source: string }) | undefined): boolean {
-  return !!row && (row.source === "custom" || row.updatedAt > row.createdAt || row.deletedAt !== null);
+export function isUserOwned(row: (SyncFields & { source: string; userModified?: boolean }) | undefined): boolean {
+  return !!row && (row.source === "custom" || row.userModified === true || row.deletedAt !== null);
 }
 
-async function upsertSeedRows<T extends SyncFields & { source: "seed" | "custom" }>(
+async function upsertSeedRows<T extends SyncFields & { source: "seed" | "custom"; userModified: boolean }>(
   table: Table<T, string>,
   build: (now: number) => T[],
   now: number,
@@ -77,7 +77,7 @@ export async function seedIfNeeded(
   if (((await database.meta.get(META_KEY))?.value as number | undefined) === SEED_VERSION) return false;
   const data = await load();
   const now = Date.now();
-  const base = { userId: LOCAL_USER_ID, deletedAt: null, source: "seed" as const };
+  const base = { userId: LOCAL_USER_ID, deletedAt: null, source: "seed" as const, userModified: false };
 
   await database.transaction(
     "rw",

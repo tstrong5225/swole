@@ -41,6 +41,10 @@ describe("seed data", () => {
       expect(e.type).toBe("duration");
     expect(data.exercises.find((e) => e.id === "seed:3_4_Sit-Up")).toBeTruthy();
   });
+  it("no exercise lists a muscle as both primary and secondary", () => {
+    for (const e of data.exercises)
+      expect(e.secondaryMuscleIds.filter((m) => e.primaryMuscleIds.includes(m)), e.id).toEqual([]);
+  });
   it("null equipment maps to Body Only", () => {
     expect(data.equipment.find((e) => e.id === "seed-eq:body-only")?.name).toBe("Body Only");
   });
@@ -64,12 +68,20 @@ describe("seedIfNeeded", () => {
   });
   it("never clobbers user-modified rows", async () => {
     await seedIfNeeded(db, load);
-    await touch(db.exercise, "seed:Barbell_Curl", { name: "My Curl" }, Date.now() + 1000);
-    await touch(db.exercise, "seed:3_4_Sit-Up", { archived: true }, Date.now() + 1000);
+    await touch(db.exercise, "seed:Barbell_Curl", { name: "My Curl", userModified: true }, Date.now() + 1000);
+    await touch(db.exercise, "seed:3_4_Sit-Up", { archived: true, userModified: true }, Date.now() + 1000);
     await db.meta.clear();
     await seedIfNeeded(db, load);
     expect((await db.exercise.get("seed:Barbell_Curl"))?.name).toBe("My Curl");
     expect((await db.exercise.get("seed:3_4_Sit-Up"))?.archived).toBe(true);
+  });
+  it("keeps edits even if the clock rolled back (updatedAt <= createdAt)", async () => {
+    await seedIfNeeded(db, load);
+    const row = (await db.exercise.get("seed:Barbell_Curl"))!;
+    await db.exercise.update("seed:Barbell_Curl", { name: "Mine", userModified: true, updatedAt: row.createdAt - 5000 });
+    await db.meta.clear();
+    await seedIfNeeded(db, load);
+    expect((await db.exercise.get("seed:Barbell_Curl"))?.name).toBe("Mine");
   });
   it("leaves custom rows alone and refreshes untouched seed rows", async () => {
     await seedIfNeeded(db, load);

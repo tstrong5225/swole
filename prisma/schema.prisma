@@ -73,6 +73,7 @@ model Exercise {
   source             Source
   seedId             String?  @map("seed_id")
   archived           Boolean  @default(false)
+  userModified       Boolean  @default(false) @map("user_modified")
 
   @@index([userId, updatedAt])
   @@index([userId, name])
@@ -87,6 +88,7 @@ model Equipment {
   deletedAt BigInt? @map("deleted_at")
   name      String
   source    Source
+  userModified Boolean @default(false) @map("user_modified")
 
   @@index([userId, updatedAt])
   @@map("equipment")
@@ -100,6 +102,7 @@ model Muscle {
   deletedAt BigInt? @map("deleted_at")
   name      String
   source    Source
+  userModified Boolean @default(false) @map("user_modified")
 
   @@index([userId, updatedAt])
   @@map("muscle")

@@ -1,20 +1,30 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ensureSeeded } from "./seed";
 
-/** "loading" until the exercise library is seeded; "error" if seeding failed. */
-export function useSeeded(): "loading" | "ready" | "error" {
-  const [state, setState] = useState<"loading" | "ready" | "error">("loading");
+export interface SeededState {
+  status: "loading" | "ready" | "error";
+  retry: () => void;
+}
+
+/** Tracks seeding of the exercise library; `retry` re-runs it after a failure. */
+export function useSeeded(): SeededState {
+  const [status, setStatus] = useState<SeededState["status"]>("loading");
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     ensureSeeded().then(
-      () => live && setState("ready"),
-      () => live && setState("error"),
+      () => live && setStatus("ready"),
+      () => live && setStatus("error"),
     );
     return () => {
       live = false;
     };
+  }, [attempt]);
+  const retry = useCallback(() => {
+    setStatus("loading");
+    setAttempt((n) => n + 1);
   }, []);
-  return state;
+  return { status, retry };
 }

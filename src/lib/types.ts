@@ -33,16 +33,20 @@ export interface Exercise extends SyncFields {
   source: Source;
   seedId: string | null;
   archived: boolean;
+  /** True once the user edits/archives/deletes the row; seeding never overwrites these. */
+  userModified: boolean;
 }
 
 export interface Equipment extends SyncFields {
   name: string;
   source: Source;
+  userModified: boolean;
 }
 
 export interface Muscle extends SyncFields {
   name: string;
   source: Source;
+  userModified: boolean;
 }
 
 export interface ExerciseAlias extends SyncFields {

@@ -43,7 +43,11 @@ const muId = (raw) => {
   return id;
 };
 
-const exercises = src.map((e) => ({
+const exercises = src.map((e) => {
+  const primaryMuscleIds = [...new Set(e.primaryMuscles.map(muId))];
+  // A muscle is either primary or secondary, never both.
+  const secondaryMuscleIds = [...new Set(e.secondaryMuscles.map(muId))].filter((m) => !primaryMuscleIds.includes(m));
+  return {
   id: `seed:${e.id}`,
   name: e.name.trim(),
   type: inferType(e),
@@ -52,10 +56,11 @@ const exercises = src.map((e) => ({
   force: e.force ?? null,
   mechanic: e.mechanic ?? null,
   equipmentId: eqId(e.equipment),
-  primaryMuscleIds: e.primaryMuscles.map(muId),
-  secondaryMuscleIds: e.secondaryMuscles.map(muId),
+  primaryMuscleIds,
+  secondaryMuscleIds,
   instructions: e.instructions,
-}));
+  };
+});
 
 const list = (m) =>
   [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
