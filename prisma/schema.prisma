@@ -1,0 +1,211 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Every model: client-generated string id, userId, epoch-ms timestamps, soft delete.
+
+model Exercise {
+  id                 String   @id
+  userId             String   @map("user_id")
+  createdAt          BigInt   @map("created_at")
+  updatedAt          BigInt   @map("updated_at")
+  deletedAt          BigInt?  @map("deleted_at")
+  name               String
+  type               String
+  category           String
+  level              String?
+  force              String?
+  mechanic           String?
+  equipmentId        String?  @map("equipment_id")
+  primaryMuscleIds   String[] @map("primary_muscle_ids")
+  secondaryMuscleIds String[] @map("secondary_muscle_ids")
+  instructions       String[]
+  source             String
+  seedId             String?  @map("seed_id")
+  archived           Boolean  @default(false)
+
+  @@index([userId, updatedAt])
+  @@index([userId, name])
+  @@map("exercise")
+}
+
+model Equipment {
+  id        String  @id
+  userId    String  @map("user_id")
+  createdAt BigInt  @map("created_at")
+  updatedAt BigInt  @map("updated_at")
+  deletedAt BigInt? @map("deleted_at")
+  name      String
+  source    String
+
+  @@index([userId, updatedAt])
+  @@map("equipment")
+}
+
+model Muscle {
+  id        String  @id
+  userId    String  @map("user_id")
+  createdAt BigInt  @map("created_at")
+  updatedAt BigInt  @map("updated_at")
+  deletedAt BigInt? @map("deleted_at")
+  name      String
+  source    String
+
+  @@index([userId, updatedAt])
+  @@map("muscle")
+}
+
+model ExerciseAlias {
+  id         String  @id
+  userId     String  @map("user_id")
+  createdAt  BigInt  @map("created_at")
+  updatedAt  BigInt  @map("updated_at")
+  deletedAt  BigInt? @map("deleted_at")
+  exerciseId String  @map("exercise_id")
+  alias      String
+
+  @@index([userId, updatedAt])
+  @@index([userId, alias])
+  @@map("exercise_alias")
+}
+
+model Workout {
+  id        String  @id
+  userId    String  @map("user_id")
+  createdAt BigInt  @map("created_at")
+  updatedAt BigInt  @map("updated_at")
+  deletedAt BigInt? @map("deleted_at")
+  name      String
+  startedAt BigInt  @map("started_at")
+  endedAt   BigInt? @map("ended_at")
+  notes     String  @default("")
+  source    String
+
+  @@index([userId, updatedAt])
+  @@index([userId, startedAt])
+  @@map("workout")
+}
+
+model WorkoutExercise {
+  id            String  @id
+  userId        String  @map("user_id")
+  createdAt     BigInt  @map("created_at")
+  updatedAt     BigInt  @map("updated_at")
+  deletedAt     BigInt? @map("deleted_at")
+  workoutId     String  @map("workout_id")
+  exerciseId    String  @map("exercise_id")
+  order         Int
+  supersetGroup Int?    @map("superset_group")
+  notes         String  @default("")
+
+  @@index([userId, updatedAt])
+  @@index([workoutId, order])
+  @@index([exerciseId])
+  @@map("workout_exercise")
+}
+
+model WorkoutSet {
+  id                String  @id
+  userId            String  @map("user_id")
+  createdAt         BigInt  @map("created_at")
+  updatedAt         BigInt  @map("updated_at")
+  deletedAt         BigInt? @map("deleted_at")
+  workoutExerciseId String  @map("workout_exercise_id")
+  order             Int
+  setType           String  @map("set_type")
+  weight            Float?
+  weightUnit        String  @map("weight_unit")
+  reps              Int?
+  seconds           Int?
+  distance          Float?
+  distanceUnit      String? @map("distance_unit")
+  rpe               Float?
+  completedAt       BigInt? @map("completed_at")
+  note              String  @default("")
+
+  @@index([userId, updatedAt])
+  @@index([workoutExerciseId, order])
+  @@map("workout_set")
+}
+
+model Routine {
+  id        String  @id
+  userId    String  @map("user_id")
+  createdAt BigInt  @map("created_at")
+  updatedAt BigInt  @map("updated_at")
+  deletedAt BigInt? @map("deleted_at")
+  name      String
+  notes     String  @default("")
+
+  @@index([userId, updatedAt])
+  @@map("routine")
+}
+
+model RoutineExercise {
+  id            String  @id
+  userId        String  @map("user_id")
+  createdAt     BigInt  @map("created_at")
+  updatedAt     BigInt  @map("updated_at")
+  deletedAt     BigInt? @map("deleted_at")
+  routineId     String  @map("routine_id")
+  exerciseId    String  @map("exercise_id")
+  order         Int
+  supersetGroup Int?    @map("superset_group")
+  targetSets    Int?    @map("target_sets")
+  notes         String  @default("")
+
+  @@index([userId, updatedAt])
+  @@index([routineId, order])
+  @@map("routine_exercise")
+}
+
+model BodyMetric {
+  id         String  @id
+  userId     String  @map("user_id")
+  createdAt  BigInt  @map("created_at")
+  updatedAt  BigInt  @map("updated_at")
+  deletedAt  BigInt? @map("deleted_at")
+  metric     String
+  value      Float
+  unit       String
+  measuredAt BigInt  @map("measured_at")
+
+  @@index([userId, updatedAt])
+  @@index([userId, metric, measuredAt])
+  @@map("body_metric")
+}
+
+model ImportRun {
+  id        String  @id
+  userId    String  @map("user_id")
+  createdAt BigInt  @map("created_at")
+  updatedAt BigInt  @map("updated_at")
+  deletedAt BigInt? @map("deleted_at")
+  kind      String
+  filename  String?
+  status    String
+  rowCount  Int     @map("row_count")
+  summary   String  @default("")
+
+  @@index([userId, updatedAt])
+  @@map("import_run")
+}
+
+// One row per user (id == userId).
+model Settings {
+  id               String  @id
+  userId           String  @unique @map("user_id")
+  createdAt        BigInt  @map("created_at")
+  updatedAt        BigInt  @map("updated_at")
+  deletedAt        BigInt? @map("deleted_at")
+  weightUnit       String  @map("weight_unit")
+  restTimerSeconds Int     @default(90) @map("rest_timer_seconds")
+  theme            String  @default("dark")
+
+  @@index([userId, updatedAt])
+  @@map("settings")
+}

@@ -1,0 +1,118 @@
+export type ExerciseType =
+  | "weight_reps"
+  | "bodyweight_reps"
+  | "assisted_bodyweight"
+  | "duration"
+  | "distance";
+export type Source = "seed" | "custom";
+export type WorkoutSource = "app" | "strong_import";
+export type SetType = "normal" | "warmup" | "drop" | "failure";
+export type WeightUnit = "lbs" | "kg";
+export type DistanceUnit = "mi" | "km" | "m";
+
+/** Fields present on every synced row. Timestamps are epoch ms. */
+export interface SyncFields {
+  id: string;
+  userId: string;
+  createdAt: number;
+  updatedAt: number;
+  deletedAt: number | null;
+}
+
+export interface Exercise extends SyncFields {
+  name: string;
+  type: ExerciseType;
+  category: string;
+  level: string | null;
+  force: string | null;
+  mechanic: string | null;
+  equipmentId: string | null;
+  primaryMuscleIds: string[];
+  secondaryMuscleIds: string[];
+  instructions: string[];
+  source: Source;
+  seedId: string | null;
+  archived: boolean;
+}
+
+export interface Equipment extends SyncFields {
+  name: string;
+  source: Source;
+}
+
+export interface Muscle extends SyncFields {
+  name: string;
+  source: Source;
+}
+
+export interface ExerciseAlias extends SyncFields {
+  exerciseId: string;
+  alias: string;
+}
+
+export interface Workout extends SyncFields {
+  name: string;
+  startedAt: number;
+  endedAt: number | null;
+  notes: string;
+  source: WorkoutSource;
+}
+
+export interface WorkoutExercise extends SyncFields {
+  workoutId: string;
+  exerciseId: string;
+  order: number;
+  supersetGroup: number | null;
+  notes: string;
+}
+
+export interface WorkoutSet extends SyncFields {
+  workoutExerciseId: string;
+  order: number;
+  setType: SetType;
+  weight: number | null;
+  weightUnit: WeightUnit;
+  reps: number | null;
+  seconds: number | null;
+  distance: number | null;
+  distanceUnit: DistanceUnit | null;
+  rpe: number | null;
+  completedAt: number | null;
+  note: string;
+}
+
+export interface Routine extends SyncFields {
+  name: string;
+  notes: string;
+}
+
+export interface RoutineExercise extends SyncFields {
+  routineId: string;
+  exerciseId: string;
+  order: number;
+  supersetGroup: number | null;
+  targetSets: number | null;
+  notes: string;
+}
+
+export interface BodyMetric extends SyncFields {
+  metric: string; // e.g. "bodyweight"
+  value: number;
+  unit: string;
+  measuredAt: number;
+}
+
+export interface ImportRun extends SyncFields {
+  kind: string; // e.g. "strong_csv"
+  filename: string | null;
+  status: "pending" | "done" | "failed";
+  rowCount: number;
+  summary: string;
+}
+
+/** One row per user; id equals userId. */
+export interface Settings extends SyncFields {
+  weightUnit: WeightUnit;
+  restTimerSeconds: number;
+  theme: "dark";
+}

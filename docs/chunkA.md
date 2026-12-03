@@ -1,0 +1,11 @@
+You are the BUILDER for the Swole app in /workspace/swole (git repo, already has docs/SPEC.md and docs/free-exercise-db.exercises.json). Read docs/SPEC.md first.
+CHUNK A only: scaffold + schema + theme + persistence. Do NOT build the exercise UI, logger or history yet.
+Do:
+1. Scaffold Next.js (App Router, TS strict, Tailwind, ESLint, src/ dir, no turbopack-only assumptions) in the repo root (do not nest in a subfolder; keep docs/). Use npm. Add vitest, @testing-library not required, playwright (@playwright/test; use already-installed chromium), dexie, dexie-react-hooks, prisma (dev) + @prisma/client.
+2. src/lib/types.ts: TS types for all tables in SPEC. src/lib/db.ts: Dexie database "swole" with all tables + indexes ([userId+updatedAt], name, exerciseId, workoutId etc), LOCAL_USER_ID, helper `newRow()` that sets id/userId/createdAt/updatedAt, `touch()` for updates, soft-delete helper. src/lib/units.ts (lbs<->kg, formatting), src/lib/e1rm.ts (Epley, null when reps>10 or reps<1, weight null/0 -> null).
+3. prisma/schema.prisma mirroring the tables (PostgreSQL, userId on every model, indexes). Run `npx prisma validate` (set a dummy DATABASE_URL env for that only; commit no secrets). Add .env.example.
+4. App shell: dark theme with ONE accent color (CSS variables, pick a vivid orange or lime accent), root layout with viewport meta (mobile), bottom tab bar (Workout, Exercises, History, Settings) with placeholder pages, manifest.webmanifest + generated PNG icons (192/512, maskable ok) via a script, theme-color. Settings page shows storage persistence status and a button that calls navigator.storage.persist(); call persist() once on first app load too. No service worker yet (chunk D).
+5. Unit tests for units + e1rm; one Playwright smoke test (tests/e2e/smoke.spec.ts) that loads the app at a Pixel 7 viewport and checks the 4 tabs exist. playwright.config.ts: build+start production server on port 3111 via webServer.
+6. package.json scripts: dev, build, start, lint, test, test:e2e, typecheck.
+7. PROGRESS.md (what's done, decisions, how to run). .gitignore. Commit with message "chunk A: scaffold, schema, theme, persistence".
+Run lint, typecheck, test, build, test:e2e and fix until all pass. Keep your final reply under 150 words: what exists, test results, anything deviating from the spec.
