@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { flushSaves, scheduleSave } from "@/lib/autosave";
+import { useRef, useState } from "react";
+import { cancelSave, flushSaves, scheduleSave } from "@/lib/autosave";
 import { start as startRest, setRestEndsAt } from "@/lib/restTimer";
 import type { ExerciseType, SetType, WorkoutSet } from "@/lib/types";
 import {
@@ -45,44 +45,80 @@ export function SetRow({
   const done = set.completedAt !== null;
   const prevText = formatPrevious(previous, type, set.weightUnit);
 
+  const busy = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [fieldErr, setFieldErr] = useState<Partial<Record<Field, boolean>>>({});
+  const key = (f: Field) => `set:${set.id}:${f}`;
+
   function edit(f: Field, v: string) {
     setText((t) => ({ ...t, [f]: v }));
     const n = parseNum(v);
-    if (n === undefined) return;
+    if (n === undefined) {
+      cancelSave(key(f));
+      setFieldErr((e) => ({ ...e, [f]: true }));
+      setError(`Enter a valid number for ${f === "weight" && type === "assisted_bodyweight" ? "assist" : f}.`);
+      return;
+    }
+    setFieldErr((e) => ({ ...e, [f]: false }));
     setError(null);
-    scheduleSave(`set:${set.id}:${f}`, () => updateSet(set.id, { [f]: n }));
+    scheduleSave(key(f), () => updateSet(set.id, { [f]: n }));
   }
 
-  function copyPrevious() {
-    if (!previous || done) return;
-    const changes: Partial<Record<Field, number | null>> = {};
-    const next = { ...text };
-    for (const f of fields) {
-      changes[f] = previous[f];
-      next[f] = formatNum(previous[f]);
+  async function copyPrevious() {
+    if (!previous || done || busy.current) return;
+    busy.current = true;
+    try {
+      for (const f of fields) cancelSave(key(f));
+      await flushSaves();
+      const changes: Partial<Record<Field, number | null>> = {};
+      const next = { ...text };
+      for (const f of fields) {
+        changes[f] = previous[f];
+        next[f] = formatNum(previous[f]);
+      }
+      setText(next);
+      setFieldErr({});
+      setError(null);
+      await updateSet(set.id, { ...changes, ...(fields.includes("weight") ? { weightUnit: previous.weightUnit } : {}) });
+    } finally {
+      busy.current = false;
     }
-    setText(next);
-    setError(null);
-    void updateSet(set.id, { ...changes, ...(fields.includes("weight") ? { weightUnit: previous.weightUnit } : {}) });
   }
 
   async function toggleDone(checked: boolean) {
-    await flushSaves();
-    if (!checked) {
-      await uncompleteSet(set.id);
-      return;
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try {
+      if (checked) {
+        const bad = fields.find((f) => parseNum(text[f]) === undefined);
+        if (bad) {
+          cancelSave(key(bad));
+          setFieldErr((e) => ({ ...e, [bad]: true }));
+          setError(`Can't complete yet — fix ${bad === "weight" && type === "assisted_bodyweight" ? "assist" : bad}.`);
+          return;
+        }
+      }
+      await flushSaves();
+      if (!checked) {
+        await uncompleteSet(set.id);
+        return;
+      }
+      const r = await completeSet(set.id);
+      if (!r.ok) {
+        setError(
+          r.reason.startsWith("missing:")
+            ? `Can't complete yet — enter ${r.reason.slice(8).trim()}.`
+            : `Can't complete this set (${r.reason}).`,
+        );
+        return;
+      }
+      setError(null);
+      if (restSeconds > 0) await setRestEndsAt(startRest(Date.now(), restSeconds));
+    } finally {
+      busy.current = false;
+      setPending(false);
     }
-    const r = await completeSet(set.id);
-    if (!r.ok) {
-      setError(
-        r.reason.startsWith("missing:")
-          ? `Can't complete yet — enter ${r.reason.slice(8).trim()}.`
-          : `Can't complete this set (${r.reason}).`,
-      );
-      return;
-    }
-    setError(null);
-    if (restSeconds > 0) await setRestEndsAt(startRest(Date.now(), restSeconds));
   }
 
   const ph: Record<Field, string> = {
@@ -113,29 +149,40 @@ export function SetRow({
           type="button"
           aria-label="Copy previous set"
           disabled={!previous || done}
-          onClick={copyPrevious}
+          onClick={() => void copyPrevious()}
           className="h-11 truncate text-sm text-muted disabled:opacity-100"
         >
           {prevText}
         </button>
-        {fields.map((f) => (
-          <input
-            key={f}
-            aria-label={`Set ${label} ${f === "weight" && type === "assisted_bodyweight" ? "assist" : f}`}
-            inputMode={f === "reps" || f === "seconds" ? "numeric" : "decimal"}
-            placeholder={ph[f]}
-            value={text[f]}
-            disabled={false}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => edit(f, e.target.value)}
-            onBlur={() => void flushSaves()}
-            className={input}
-          />
-        ))}
+        {fields.map((f) => {
+          const name = f === "weight" && type === "assisted_bodyweight" ? "assist" : f;
+          const isW = f === "weight";
+          return (
+            <div key={f} className="relative">
+              <input
+                aria-label={`Set ${label} ${name}${isW ? ` (${set.weightUnit})` : ""}`}
+                aria-invalid={fieldErr[f] ? true : undefined}
+                inputMode={f === "reps" || f === "seconds" ? "numeric" : "decimal"}
+                placeholder={ph[f]}
+                value={text[f]}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => edit(f, e.target.value)}
+                onBlur={() => void flushSaves()}
+                className={`${input} ${isW ? "pb-3" : ""} ${fieldErr[f] ? "border-red-400" : ""}`}
+              />
+              {isW && (
+                <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0.5 text-center text-[10px] leading-none text-muted">
+                  {set.weightUnit}
+                </span>
+              )}
+            </div>
+          );
+        })}
         <input
           type="checkbox"
           aria-label={`Set ${label} done`}
           checked={done}
+          disabled={pending}
           onChange={(e) => void toggleDone(e.target.checked)}
           className="h-11 w-11 accent-[var(--accent)]"
         />

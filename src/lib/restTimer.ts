@@ -29,3 +29,23 @@ export async function setRestEndsAt(endsAt: number, d: SwoleDB = db): Promise<vo
 export async function clearRestEndsAt(d: SwoleDB = db): Promise<void> {
   await d.meta.delete(KEY);
 }
+
+/** Clear only if the persisted value still equals `expected` (atomic). Returns whether it cleared. */
+export async function clearRestEndsAtIf(expected: number, d: SwoleDB = db): Promise<boolean> {
+  return d.transaction("rw", d.meta, async () => {
+    const v = (await d.meta.get(KEY))?.value;
+    if (v !== expected) return false;
+    await d.meta.delete(KEY);
+    return true;
+  });
+}
+/** Apply a delta to the current persisted value atomically. Returns the new value, or null if no timer. */
+export async function adjustRestEndsAt(deltaSeconds: number, now = Date.now(), d: SwoleDB = db): Promise<number | null> {
+  return d.transaction("rw", d.meta, async () => {
+    const v = (await d.meta.get(KEY))?.value;
+    if (typeof v !== "number" || !Number.isFinite(v)) return null;
+    const next = adjust(v, deltaSeconds, now);
+    await d.meta.put({ key: KEY, value: next });
+    return next;
+  });
+}

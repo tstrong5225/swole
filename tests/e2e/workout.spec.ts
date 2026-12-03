@@ -43,7 +43,31 @@ test("log a workout, history, discard", async ({ page }) => {
   await page.getByLabel("Workout name").fill("Push day");
   await page.getByLabel("Workout notes").fill("felt good");
   await page.getByLabel("Set 1 weight").click(); // blur -> flush
-  await page.waitForTimeout(400);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          new Promise<string>((resolve) => {
+            const open = indexedDB.open("swole");
+            open.onerror = () => resolve("");
+            open.onsuccess = () => {
+              const d = open.result;
+              try {
+                const r = d.transaction("workout", "readonly").objectStore("workout").getAll();
+                r.onsuccess = () => {
+                  d.close();
+                  resolve(r.result.map((w: { name: string; notes: string }) => `${w.name}|${w.notes}`).join(","));
+                };
+                r.onerror = () => resolve("");
+              } catch {
+                d.close();
+                resolve("");
+              }
+            };
+          }),
+      ),
+    )
+    .toContain("Push day|felt good");
 
   await page.reload();
   await expect(page.getByLabel("Workout name")).toHaveValue("Push day");

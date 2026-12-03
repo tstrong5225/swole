@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { adjust, clearRestEndsAt, formatClock, getRestEndsAt, remaining, REST_STEP_SECONDS, setRestEndsAt } from "@/lib/restTimer";
+import { adjustRestEndsAt, clearRestEndsAt, clearRestEndsAtIf, formatClock, getRestEndsAt, remaining, REST_STEP_SECONDS } from "@/lib/restTimer";
 
 const btn = "h-11 min-w-12 rounded-xl border border-border bg-surface-2 px-3 text-sm font-semibold active:opacity-70";
 
@@ -29,11 +29,11 @@ export function RestTimerBar() {
     if (!finished || endsAt == null) return;
     // Only buzz if it just finished (not a stale value from a long-closed tab).
     if (Date.now() - endsAt < 10_000 && typeof navigator.vibrate === "function") navigator.vibrate([200, 100, 200]);
-    void clearRestEndsAt();
+    void clearRestEndsAtIf(endsAt);
   }, [finished, endsAt]);
 
   if (endsAt == null || finished) return null;
-  const change = (s: number) => void setRestEndsAt(adjust(endsAt, s, Date.now()));
+  const change = (s: number) => void adjustRestEndsAt(s);
   return (
     <div
       role="timer"

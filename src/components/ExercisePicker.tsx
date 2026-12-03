@@ -6,6 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { filterExercises, rankRecent } from "@/lib/exercises";
 import { getRecentExerciseIds } from "@/lib/workouts";
+import { Modal } from "./Dialog";
 
 const MAX = 60;
 
@@ -26,11 +27,17 @@ export function ExercisePicker({ onPick, onClose }: { onPick: (exerciseId: strin
   const recentSet = useMemo(() => new Set(recent ?? []), [recent]);
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Add exercise" className="fixed inset-0 z-[70] flex flex-col bg-bg pt-[env(safe-area-inset-top)]">
+    <Modal
+      label="Add exercise"
+      onClose={onClose}
+      dismissOnBackdrop={false}
+      overlayClassName="fixed inset-0 z-[70]"
+      className="flex h-full flex-col bg-bg pt-[env(safe-area-inset-top)]"
+    >
       <div className="flex items-center gap-2 border-b border-border p-3">
         <input
           type="search"
-          autoFocus
+          data-autofocus
           aria-label="Search exercises"
           placeholder="Search exercises"
           value={input}
@@ -66,6 +73,6 @@ export function ExercisePicker({ onPick, onClose }: { onPick: (exerciseId: strin
         )}
         {list.length > MAX && <p className="mt-2 text-center text-sm text-muted">Refine your search to see more.</p>}
       </div>
-    </div>
+    </Modal>
   );
 }

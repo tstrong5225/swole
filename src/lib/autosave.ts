@@ -24,6 +24,14 @@ export function scheduleSave(
   );
 }
 
+/** Drop a pending (not yet started) save for this key. */
+export function cancelSave(key: string): void {
+  const t = timers.get(key);
+  if (t) clearTimeout(t);
+  timers.delete(key);
+  jobs.delete(key);
+}
+
 function runKey(key: string): Promise<unknown> {
   const t = timers.get(key);
   if (t) clearTimeout(t);

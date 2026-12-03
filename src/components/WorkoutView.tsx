@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { getWorkoutDetail } from "@/lib/summaries";
 import { formatPrevious, SET_TYPE_LETTER, setLabels } from "@/lib/workoutLogic";
@@ -16,6 +16,8 @@ export function WorkoutView() {
   const router = useRouter();
   const { weightUnit } = useSettings();
   const [confirm, setConfirm] = useState(false);
+  const deleting = useRef(false);
+  const [busy, setBusy] = useState(false);
   const data = useLiveQuery(() => getWorkoutDetail(id), [id]);
 
   if (data === undefined) return <p role="status" className="text-muted">Loading...</p>;
@@ -70,9 +72,18 @@ export function WorkoutView() {
             {
               label: "Delete",
               tone: "danger",
+              disabled: busy,
               onClick: async () => {
-                await discardWorkout(w.id);
-                router.push("/history");
+                if (deleting.current) return;
+                deleting.current = true;
+                setBusy(true);
+                try {
+                  await discardWorkout(w.id);
+                  router.push("/history");
+                } finally {
+                  deleting.current = false;
+                  setBusy(false);
+                }
               },
             },
           ]}
