@@ -1,0 +1,17 @@
+`npx vitest run` reported 62 passing tests and 13 new failures in [tests/unit/review-c1](/workspace/swole/tests/unit/review-c1). TypeScript passed. `src/` was untouched. Separate two-connection checks passed for concurrent workout starts and concurrent set additions after removal.
+
+| Severity | File | Issue and suggested fix | Failing test |
+|---|---|---|---|
+| High | `autosave.ts` | An older write can overwrite the latest edit. Serialize saves per key. | `keeps the newest save when an older write is in flight` |
+| High | `workouts.ts` | A kg edit retains the lbs tag. Persist the entered value and unit together. | `stores entered weight and unit atomically` |
+| Medium | `autosave.ts` | Pagehide defers save invocation to a microtask. Journal pending edits synchronously for replay. The test checks invocation timing only. | `starts the pending save during pagehide dispatch` |
+| Medium | `workouts.ts` | A queued add can mutate a finished workout. Check the parent inside the write transaction. | `rejects addSet queued after finish` |
+| Medium | `workouts.ts` | Finish discards note-only sets. Include notes and RPE in the emptiness check. | `preserves note-only sets on finish` |
+| Medium | `workoutLogic.ts` | Zero reps pass completion. Require positive integer reps and preserve zero weight. | `rejects zero reps` |
+| Medium | `workouts.ts` | Row order outranks completion time. Sort by `completedAt` first. | `uses the latest completion for autofill` |
+| Medium | `workouts.ts` | Repeated exercise entries miss same-workout autofill. Search sibling entries. | `prefills from another entry of the same exercise` |
+| Low | `workouts.ts` | Recents leak children of deleted workouts. Filter by live parents. | `omits discarded workouts from recents` |
+| Low | `history.ts` | Best-set helper accepts tombstones. Filter them before scoring. | `excludes tombstones from best-set scoring` |
+| Low | `history.ts` | Extra reps can outweigh a heavier fallback set. Compare kg, then reps. | `ranks fallback by weight before reps` |
+| Low | `history.ts` | DST breaks equal-day ties. Compare calendar-day ordinals. | `breaks DST calendar-day ties toward the earlier day` |
+| Low | `wakeLock.ts` | A pending grant survives cleanup. Release stale grants. | `releases a wake lock granted after cleanup` |

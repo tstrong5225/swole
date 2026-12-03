@@ -33,3 +33,6 @@ lint, typecheck, vitest (23 tests), build, Playwright (3 tests, Pixel 7): all pa
 
 ## Known gaps / next
 Logger/history (C), exercise history section (placeholder now), service worker/offline (D).
+
+## C1b: Codex review fixes (data layer)
+Fixed 13 findings (tests in tests/unit/review-c1): per-key serialized autosave with synchronous start on pagehide; weight+unit persisted together; addSet rejects finished workouts; finish keeps note/RPE-only sets; completion needs positive integer reps; previous set ordered by completedAt; autofill checks sibling entries; recents ignore deleted workouts; history best-set ignores tombstones, ranks fallback by kg then reps; DST-safe day ties; stale wake-lock grants released.

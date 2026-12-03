@@ -7,9 +7,14 @@ export const SAVE_DELAY_MS = 250;
 type Job = () => Promise<unknown> | unknown;
 const jobs = new Map<string, Job>();
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
+const tails = new Map<string, Promise<unknown>>();
 let inflight: Promise<unknown>[] = [];
 
-export function scheduleSave(key: string, job: Job, delay = SAVE_DELAY_MS): void {
+export function scheduleSave(
+  key: string,
+  job: Job,
+  delay = SAVE_DELAY_MS,
+): void {
   jobs.set(key, job);
   const t = timers.get(key);
   if (t) clearTimeout(t);
@@ -26,12 +31,22 @@ function runKey(key: string): Promise<unknown> {
   const job = jobs.get(key);
   jobs.delete(key);
   if (!job) return Promise.resolve();
-  const p: Promise<unknown> = Promise.resolve()
-    .then(job)
+  // Serialize per key: a newer job waits for an older in-flight one; otherwise start synchronously.
+  const exec = (): Promise<unknown> => {
+    try {
+      return Promise.resolve(job());
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  };
+  const prev = tails.get(key);
+  const p: Promise<unknown> = (prev ? prev.then(exec) : exec())
     .catch(() => {})
     .finally(() => {
       inflight = inflight.filter((x) => x !== p);
+      if (tails.get(key) === p) tails.delete(key);
     });
+  tails.set(key, p);
   inflight.push(p);
   return p;
 }

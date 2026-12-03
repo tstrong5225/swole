@@ -20,7 +20,10 @@ const kg = (s: WorkoutSet) => convertWeight(s.weight ?? 0, s.weightUnit, "kg");
  * fallback heaviest weight x reps (non-warm-up); null if none.
  */
 export function bestSetOf(sets: WorkoutSet[]): WorkoutSet | null {
-  const pool = sets.filter((s) => s.setType !== "warmup" && s.completedAt !== null);
+  const pool = sets.filter(
+    (s) =>
+      s.deletedAt === null && s.setType !== "warmup" && s.completedAt !== null,
+  );
   let best: WorkoutSet | null = null;
   let bestV = -Infinity;
   for (const s of pool) {
@@ -29,16 +32,29 @@ export function bestSetOf(sets: WorkoutSet[]): WorkoutSet | null {
   }
   if (best) return best;
   for (const s of pool) {
-    if (s.weight === null || s.reps === null || s.weight <= 0 || s.reps <= 0) continue;
-    const v = kg(s) * 1e6 + s.reps; // weight first, reps as tiebreak
-    if (v > bestV) [best, bestV] = [s, v];
+    if (s.weight === null || s.reps === null || s.weight <= 0 || s.reps <= 0)
+      continue;
+    // weight first, reps as tiebreak
+    if (
+      !best ||
+      kg(s) > kg(best) ||
+      (kg(s) === kg(best) && s.reps > best.reps!)
+    )
+      best = s;
   }
   return best;
 }
 
 /** Sessions newest first; completed sets only; finished workouts plus the active one (inProgress). */
-export async function getExerciseHistory(exerciseId: string, d: SwoleDB = db): Promise<HistorySession[]> {
-  const wes = await d.workoutExercise.where("exerciseId").equals(exerciseId).filter((x) => x.deletedAt === null).toArray();
+export async function getExerciseHistory(
+  exerciseId: string,
+  d: SwoleDB = db,
+): Promise<HistorySession[]> {
+  const wes = await d.workoutExercise
+    .where("exerciseId")
+    .equals(exerciseId)
+    .filter((x) => x.deletedAt === null)
+    .toArray();
   if (!wes.length) return [];
   const workouts = new Map(
     (await d.workout.bulkGet([...new Set(wes.map((x) => x.workoutId))]))
@@ -61,7 +77,11 @@ export async function getExerciseHistory(exerciseId: string, d: SwoleDB = db): P
   const out: HistorySession[] = [];
   for (const [wid, ss] of byWorkout) {
     const w = workouts.get(wid)!;
-    ss.sort((a, b) => weOrder.get(a.workoutExerciseId)! - weOrder.get(b.workoutExerciseId)! || a.order - b.order);
+    ss.sort(
+      (a, b) =>
+        weOrder.get(a.workoutExerciseId)! - weOrder.get(b.workoutExerciseId)! ||
+        a.order - b.order,
+    );
     out.push({
       workoutId: wid,
       workoutName: w.name,
@@ -75,13 +95,18 @@ export async function getExerciseHistory(exerciseId: string, d: SwoleDB = db): P
 }
 
 /** Session whose date is closest to `isoDate` (YYYY-MM-DD, local time); ties -> earlier. */
-export function sessionNearDate(sessions: HistorySession[], isoDate: string): HistorySession | null {
+export function sessionNearDate(
+  sessions: HistorySession[],
+  isoDate: string,
+): HistorySession | null {
   const [y, m, day] = isoDate.split("-").map(Number);
-  const target = new Date(y, (m ?? 1) - 1, day ?? 1).getTime();
+  const target = Math.round(Date.UTC(y, (m ?? 1) - 1, day ?? 1) / 864e5);
   if (!Number.isFinite(target)) return null;
   const dayOf = (t: number) => {
     const x = new Date(t);
-    return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    return Math.round(
+      Date.UTC(x.getFullYear(), x.getMonth(), x.getDate()) / 864e5,
+    );
   };
   let best: HistorySession | null = null;
   for (const s of sessions) {
