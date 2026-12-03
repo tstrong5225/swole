@@ -1,0 +1,280 @@
+import { db, newRow, type SwoleDB } from "./db";
+import { defaultWorkoutName, hasData, missingForComplete, pickPreviousSet } from "./workoutLogic";
+import type { Workout, WorkoutExercise, WorkoutSet } from "./types";
+
+/** Logger DB operations. Every mutation runs in ONE rw transaction; deletes are soft. */
+const tables = (d: SwoleDB) => [d.workout, d.workoutExercise, d.workoutSet, d.exercise, d.settings];
+
+const alive = <T extends { deletedAt: number | null }>(r: T) => r.deletedAt === null;
+const isActive = (w: Workout) => w.deletedAt === null && w.endedAt === null;
+const stamp = (now: number) => ({ deletedAt: now, updatedAt: now });
+
+export type Result = { ok: true } | { ok: false; reason: string };
+const fail = (reason: string): { ok: false; reason: string } => ({ ok: false, reason });
+
+// ---- queries -----------------------------------------------------------------
+
+/** The in-progress workout (endedAt null, not deleted); newest if data ever has several. */
+export async function getActiveWorkout(d: SwoleDB = db): Promise<Workout | undefined> {
+  return d.workout.orderBy("startedAt").reverse().filter(isActive).first();
+}
+
+/** Most recently used exercise ids (newest first). */
+export async function getRecentExerciseIds(limit = 20, d: SwoleDB = db): Promise<string[]> {
+  const wes = (await d.workoutExercise.toArray()).filter(alive).sort((a, b) => b.createdAt - a.createdAt);
+  return [...new Set(wes.map((x) => x.exerciseId))].slice(0, Math.max(0, limit));
+}
+
+/**
+ * Last completed non-warm-up set of `exerciseId` from a finished, non-deleted workout (other than
+ * `excludeWorkoutId`), newest first by workout start; falls back to the last completed set of any
+ * type; null if none. Soft-deleted rows are ignored.
+ */
+export async function previousSetFor(
+  exerciseId: string,
+  excludeWorkoutId?: string,
+  d: SwoleDB = db,
+): Promise<WorkoutSet | null> {
+  const wes = await d.workoutExercise
+    .where("exerciseId")
+    .equals(exerciseId)
+    .filter((x) => alive(x) && x.workoutId !== excludeWorkoutId)
+    .toArray();
+  if (!wes.length) return null;
+  const workouts = new Map(
+    (await d.workout.bulkGet([...new Set(wes.map((x) => x.workoutId))]))
+      .filter((w): w is Workout => !!w && alive(w) && w.endedAt !== null)
+      .map((w) => [w.id, w]),
+  );
+  const usable = wes.filter((x) => workouts.has(x.workoutId));
+  if (!usable.length) return null;
+  const weById = new Map(usable.map((x) => [x.id, x]));
+  const sets = await d.workoutSet
+    .where("workoutExerciseId")
+    .anyOf(usable.map((x) => x.id))
+    .filter((s) => alive(s) && s.completedAt !== null)
+    .toArray();
+  const wStart = (s: WorkoutSet) => workouts.get(weById.get(s.workoutExerciseId)!.workoutId)!.startedAt;
+  sets.sort(
+    (a, b) =>
+      wStart(a) - wStart(b) ||
+      weById.get(a.workoutExerciseId)!.order - weById.get(b.workoutExerciseId)!.order ||
+      a.order - b.order ||
+      (a.completedAt ?? 0) - (b.completedAt ?? 0),
+  );
+  return pickPreviousSet(sets);
+}
+
+// ---- workout lifecycle --------------------------------------------------------
+
+/** Start a workout, or return the one already in progress (at most one active). */
+export async function startWorkout(d: SwoleDB = db, now = Date.now()): Promise<Workout> {
+  return d.transaction("rw", d.workout, async () => {
+    const existing = await getActiveWorkout(d);
+    if (existing) return existing;
+    const w = newRow(
+      { name: defaultWorkoutName(now), startedAt: now, endedAt: null, notes: "", source: "app" as const },
+      now,
+    );
+    await d.workout.add(w);
+    return w;
+  });
+}
+
+async function patchWorkout(id: string, changes: Partial<Pick<Workout, "name" | "notes">>, d: SwoleDB, now: number) {
+  return d.transaction("rw", d.workout, async (): Promise<Result> => {
+    const w = await d.workout.get(id);
+    if (!w || !alive(w)) return fail("not_found");
+    await d.workout.update(id, { ...changes, updatedAt: now });
+    return { ok: true };
+  });
+}
+export const renameWorkout = (id: string, name: string, d: SwoleDB = db, now = Date.now()) =>
+  patchWorkout(id, { name: name.trim() || defaultWorkoutName(now) }, d, now);
+export const setNotes = (id: string, notes: string, d: SwoleDB = db, now = Date.now()) =>
+  patchWorkout(id, { notes }, d, now);
+
+/** Finish: drop empty not-done sets (and exercises left empty), set endedAt. `empty` if nothing completed. */
+export async function finishWorkout(id: string, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", tables(d), async (): Promise<Result> => {
+    const w = await d.workout.get(id);
+    if (!w || !isActive(w)) return fail("not_active");
+    const wes = await d.workoutExercise.where("workoutId").equals(id).filter(alive).toArray();
+    const sets = await d.workoutSet.where("workoutExerciseId").anyOf(wes.map((x) => x.id)).filter(alive).toArray();
+    if (!sets.some((s) => s.completedAt !== null)) return fail("empty");
+    const junk = sets.filter((s) => s.completedAt === null && !hasData(s));
+    for (const s of junk) await d.workoutSet.update(s.id, stamp(now));
+    const gone = new Set(junk.map((s) => s.id));
+    for (const we of wes) {
+      if (sets.some((s) => s.workoutExerciseId === we.id && !gone.has(s.id))) continue;
+      await d.workoutExercise.update(we.id, stamp(now));
+    }
+    await d.workout.update(id, { endedAt: now, updatedAt: now });
+    return { ok: true };
+  });
+}
+
+/** Discard: soft-delete the workout and all its exercises and sets. */
+export async function discardWorkout(id: string, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", tables(d), async (): Promise<Result> => {
+    const w = await d.workout.get(id);
+    if (!w || !alive(w)) return fail("not_found");
+    const wes = await d.workoutExercise.where("workoutId").equals(id).toArray();
+    const sets = await d.workoutSet.where("workoutExerciseId").anyOf(wes.map((x) => x.id)).toArray();
+    for (const s of sets) if (alive(s)) await d.workoutSet.update(s.id, stamp(now));
+    for (const we of wes) if (alive(we)) await d.workoutExercise.update(we.id, stamp(now));
+    await d.workout.update(id, stamp(now));
+    return { ok: true };
+  });
+}
+
+// ---- exercises ----------------------------------------------------------------
+
+export async function addExerciseToWorkout(
+  workoutId: string,
+  exerciseId: string,
+  d: SwoleDB = db,
+  now = Date.now(),
+): Promise<{ ok: true; workoutExercise: WorkoutExercise } | { ok: false; reason: string }> {
+  return d.transaction("rw", tables(d), async () => {
+    const w = await d.workout.get(workoutId);
+    if (!w || !isActive(w)) return fail("not_active");
+    const ex = await d.exercise.get(exerciseId);
+    if (!ex || !alive(ex)) return fail("exercise_not_found");
+    const existing = await d.workoutExercise.where("workoutId").equals(workoutId).filter(alive).toArray();
+    const we = newRow(
+      {
+        workoutId,
+        exerciseId,
+        order: existing.reduce((m, x) => Math.max(m, x.order), -1) + 1,
+        supersetGroup: null,
+        notes: "",
+      },
+      now,
+    );
+    await d.workoutExercise.add(we);
+    await insertSet(we, d, now);
+    return { ok: true as const, workoutExercise: we };
+  });
+}
+
+/** Soft-delete an exercise from the workout together with its sets. */
+export async function removeExerciseFromWorkout(id: string, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", d.workoutExercise, d.workoutSet, async (): Promise<Result> => {
+    const we = await d.workoutExercise.get(id);
+    if (!we || !alive(we)) return fail("not_found");
+    const sets = await d.workoutSet.where("workoutExerciseId").equals(id).filter(alive).toArray();
+    for (const s of sets) await d.workoutSet.update(s.id, stamp(now));
+    await d.workoutExercise.update(id, stamp(now));
+    return { ok: true };
+  });
+}
+
+/** Swap an exercise with its neighbour and renumber orders 0..n-1. */
+export async function moveExercise(id: string, dir: "up" | "down", d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", d.workoutExercise, async (): Promise<Result> => {
+    const me = await d.workoutExercise.get(id);
+    if (!me || !alive(me)) return fail("not_found");
+    const all = (await d.workoutExercise.where("workoutId").equals(me.workoutId).filter(alive).toArray()).sort(
+      (a, b) => a.order - b.order || a.createdAt - b.createdAt,
+    );
+    const i = all.findIndex((x) => x.id === id);
+    const j = dir === "up" ? i - 1 : i + 1;
+    if (j < 0 || j >= all.length) return fail("edge");
+    [all[i], all[j]] = [all[j], all[i]];
+    for (let k = 0; k < all.length; k++)
+      if (all[k].order !== k) await d.workoutExercise.update(all[k].id, { order: k, updatedAt: now });
+    return { ok: true };
+  });
+}
+
+// ---- sets ---------------------------------------------------------------------
+
+/** Insert a set (inside a tx covering `tables(d)`), prefilled from this workout, else history. */
+async function insertSet(we: WorkoutExercise, d: SwoleDB, now: number): Promise<WorkoutSet> {
+  const unit = (await d.settings.get("local"))?.weightUnit ?? "lbs";
+  const mine = (await d.workoutSet.where("workoutExerciseId").equals(we.id).filter(alive).toArray()).sort(
+    (a, b) => a.order - b.order,
+  );
+  const src = mine.at(-1) ?? (await previousSetFor(we.exerciseId, we.workoutId, d));
+  const set = newRow(
+    {
+      workoutExerciseId: we.id,
+      order: mine.reduce((m, x) => Math.max(m, x.order), -1) + 1,
+      setType: "normal" as const,
+      weight: src?.weight ?? null,
+      weightUnit: src?.weightUnit ?? unit,
+      reps: src?.reps ?? null,
+      seconds: src?.seconds ?? null,
+      distance: src?.distance ?? null,
+      distanceUnit: src?.distanceUnit ?? null,
+      rpe: null,
+      completedAt: null,
+      note: "",
+    },
+    now,
+  );
+  await d.workoutSet.add(set);
+  return set;
+}
+
+export async function addSet(
+  workoutExerciseId: string,
+  d: SwoleDB = db,
+  now = Date.now(),
+): Promise<{ ok: true; set: WorkoutSet } | { ok: false; reason: string }> {
+  return d.transaction("rw", tables(d), async () => {
+    const we = await d.workoutExercise.get(workoutExerciseId);
+    if (!we || !alive(we)) return fail("not_found");
+    return { ok: true as const, set: await insertSet(we, d, now) };
+  });
+}
+
+export type SetChanges = Partial<
+  Pick<WorkoutSet, "weight" | "reps" | "seconds" | "distance" | "rpe" | "setType" | "note">
+>;
+
+export async function updateSet(id: string, changes: SetChanges, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", d.workoutSet, async (): Promise<Result> => {
+    const s = await d.workoutSet.get(id);
+    if (!s || !alive(s)) return fail("not_found");
+    const allowed: SetChanges = {};
+    for (const k of ["weight", "reps", "seconds", "distance", "rpe", "setType", "note"] as const)
+      if (k in changes && changes[k] !== undefined) Object.assign(allowed, { [k]: changes[k] });
+    await d.workoutSet.update(id, { ...allowed, updatedAt: now });
+    return { ok: true };
+  });
+}
+
+export async function removeSet(id: string, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", d.workoutSet, async (): Promise<Result> => {
+    const s = await d.workoutSet.get(id);
+    if (!s || !alive(s)) return fail("not_found");
+    await d.workoutSet.update(id, stamp(now));
+    return { ok: true };
+  });
+}
+
+/** Mark done; requires the exercise type's fields. Returns {ok:false, reason} (never throws). */
+export async function completeSet(id: string, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", tables(d), async (): Promise<Result> => {
+    const s = await d.workoutSet.get(id);
+    if (!s || !alive(s)) return fail("not_found");
+    const we = await d.workoutExercise.get(s.workoutExerciseId);
+    const ex = we && (await d.exercise.get(we.exerciseId));
+    if (!ex) return fail("not_found");
+    const missing = missingForComplete(ex.type, s);
+    if (missing.length) return fail(`missing: ${missing.join(", ")}`);
+    await d.workoutSet.update(id, { completedAt: now, updatedAt: now });
+    return { ok: true };
+  });
+}
+
+export async function uncompleteSet(id: string, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", d.workoutSet, async (): Promise<Result> => {
+    const s = await d.workoutSet.get(id);
+    if (!s || !alive(s)) return fail("not_found");
+    await d.workoutSet.update(id, { completedAt: null, updatedAt: now });
+    return { ok: true };
+  });
+}

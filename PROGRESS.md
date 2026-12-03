@@ -12,6 +12,11 @@
 - UI: `/exercises` (debounced search, equipment + muscle selects, count, paged 50 at a time), `/exercise?id=`, `/exercises/new` (also edit via `?id=`), `/about`, `docs/THIRD_PARTY.md`.
 - Decisions: null and "body only" equipment both -> "Body Only"; exercise names kept as in source; pagination ("Show more") instead of virtualization; Unarchive offered for custom exercises.
 
+## Chunk C1 — workout data layer + history lib (done, no UI)
+- `src/lib`: `workouts.ts` (every mutation in one rw tx, soft deletes; non-throwing `{ok,reason}` results), `workoutLogic.ts` (pure helpers), `restTimer.ts` (pure `endsAt` math + `meta` persistence), `wakeLock.ts` (+ `keepWakeLock` for visibilitychange), `autosave.ts` (250ms debounce, `flushSaves`, `installAutosaveFlush`), `history.ts` (`getExerciseHistory`, `bestSetOf`, `sessionNearDate`).
+- Decisions: `previousSetFor` only uses finished workouts; addSet copies the unit of the source set (no conversion); `sessionNearDate` compares by local calendar day; empty-sets cleanup on finish keeps sets with any data.
+- Tests: tests/unit/{workouts,restTimer,history}.test.ts. lint, typecheck, vitest (62) green; e2e/build not run.
+
 ## Decisions
 - Removed create-next-app's `cacheComponents`/turbopack Tailwind config; plain postcss so webpack and turbopack both work.
 - System font stack (no Google font fetch → builds offline).
