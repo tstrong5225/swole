@@ -1,0 +1,47 @@
+"use client";
+
+import Link from "next/link";
+import { useLiveQuery } from "dexie-react-hooks";
+import { formatElapsed } from "@/lib/workoutLogic";
+import { listFinishedWorkouts } from "@/lib/summaries";
+import { startWorkout } from "@/lib/workouts";
+import { useSeeded } from "@/lib/useSeeded";
+import { SeedError } from "./SeedError";
+import { useActiveWorkout, WorkoutScreen } from "./WorkoutScreen";
+
+export function WorkoutHome() {
+  const seeded = useSeeded();
+  const active = useActiveWorkout();
+  const last = useLiveQuery(async () => (await listFinishedWorkouts())[0] ?? null, []);
+
+  if (seeded.status === "error") return <SeedError retry={seeded.retry} />;
+  if (active === undefined || seeded.status !== "ready")
+    return <p role="status" className="text-muted">Loading...</p>;
+  if (active) return <WorkoutScreen data={active} />;
+
+  return (
+    <div>
+      <h1 className="text-2xl font-bold tracking-tight">Workout</h1>
+      <button
+        type="button"
+        onClick={() => void startWorkout()}
+        className="mt-6 h-20 w-full rounded-2xl bg-accent text-xl font-bold text-accent-fg active:opacity-80"
+      >
+        Start workout
+      </button>
+      {last && (
+        <Link
+          href={`/history/view?id=${encodeURIComponent(last.workout.id)}`}
+          className="mt-6 block rounded-2xl border border-border bg-surface p-4"
+        >
+          <p className="text-xs uppercase text-muted">Last workout</p>
+          <p className="mt-1 text-lg font-semibold">{last.workout.name}</p>
+          <p className="text-sm text-muted">
+            {new Date(last.workout.startedAt).toLocaleDateString()} · {formatElapsed(last.durationMs)} ·{" "}
+            {last.exerciseCount} exercises · {last.setCount} sets
+          </p>
+        </Link>
+      )}
+    </div>
+  );
+}

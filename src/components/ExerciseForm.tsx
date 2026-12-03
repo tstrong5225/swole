@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { addExerciseToWorkout, getActiveWorkout } from "@/lib/workouts";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
@@ -61,6 +62,7 @@ function MusclePicker({
 export function ExerciseForm() {
   const editId = useSearchParams().get("id");
   const router = useRouter();
+  const backToWorkout = useSearchParams().get("return") === "workout";
   const seeded = useSeeded();
   const ready = seeded.status === "ready";
   const equipment = useLiveQuery(
@@ -154,6 +156,12 @@ export function ExerciseForm() {
       let id = editId;
       if (editId) await updateCustomExercise(editId, fields);
       else id = (await createCustomExercise(fields)).id;
+      if (backToWorkout && !editId) {
+        const w = await getActiveWorkout();
+        if (w) await addExerciseToWorkout(w.id, id!);
+        router.push("/");
+        return;
+      }
       router.push(`/exercise?id=${encodeURIComponent(id!)}`);
     } catch (e) {
       setSaveError(e instanceof LibraryError ? e.message : "Could not save the exercise. Try again.");

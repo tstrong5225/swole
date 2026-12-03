@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { PageHeader } from "@/components/PageHeader";
+import { SettingsForm } from "@/components/SettingsForm";
 import { StorageStatus } from "@/components/StorageStatus";
 
 export default function SettingsPage() {
   return (
     <>
       <PageHeader title="Settings" />
-      <StorageStatus />
+      <SettingsForm />
+      <div className="mt-4"><StorageStatus /></div>
       <Link
         href="/about"
         className="mt-4 flex h-14 items-center justify-between rounded-2xl border border-border bg-surface px-4 font-medium"

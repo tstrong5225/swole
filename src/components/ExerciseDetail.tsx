@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { LibraryError, setExerciseArchived } from "@/lib/exerciseOps";
 import { TYPE_LABELS } from "@/lib/exercises";
 import { useSeeded } from "@/lib/useSeeded";
+import { ExerciseHistory } from "./ExerciseHistory";
 import { SeedError } from "./SeedError";
 
 export function ExerciseDetail() {
@@ -91,10 +92,7 @@ export function ExerciseDetail() {
           </ol>
         </details>
       )}
-      <section className="mt-4 rounded-2xl border border-border bg-surface p-4">
-        <h2 className="font-semibold">History</h2>
-        <p className="mt-1 text-sm text-muted">No history yet</p>
-      </section>
+      <ExerciseHistory exerciseId={ex.id} type={ex.type} />
     </article>
   );
 }

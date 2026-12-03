@@ -1,5 +1,5 @@
-import { PageHeader } from "@/components/PageHeader";
+import { WorkoutHome } from "@/components/WorkoutHome";
 
 export default function WorkoutPage() {
-  return <PageHeader title="Workout">Coming soon.</PageHeader>;
+  return <WorkoutHome />;
 }
