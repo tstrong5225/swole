@@ -116,3 +116,9 @@ export interface Settings extends SyncFields {
   restTimerSeconds: number;
   theme: "dark";
 }
+
+/** Device-local key/value row; never synced. */
+export interface Meta {
+  key: string;
+  value: unknown;
+}

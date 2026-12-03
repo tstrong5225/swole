@@ -6,6 +6,12 @@
 - `prisma/schema.prisma` (Postgres, userId + `[userId, updatedAt]` index on every model; validated). Prisma 7: connection URL lives in `prisma.config.ts` (reads `DATABASE_URL`), not in the schema. `.env.example` provided.
 - Shell: dark theme, single lime accent (CSS vars in `globals.css`), mobile viewport, bottom tab bar (Workout/Exercises/History/Settings, placeholder pages), manifest + PNG icons (`npm run icons`), theme-color. Settings shows storage persistence status + request button; persist() requested once on first load. No service worker yet (chunk D).
 
+## Chunk B — seed, exercise library, custom exercises + chunk A review fixes (done)
+- Review fixes: Prisma enums (ExerciseType, Source, WorkoutSource, SetType, WeightUnit, DistanceUnit, ImportStatus, Theme); Dexie v2 (`&userId` on settings, local-only `meta` table) + `ensureSettings()`; storage.ts handles rejected persist/estimate, first-run flag only set after a successful request, status refreshed, `role="status"`; e1rm needs integer reps and finite result; `roundTo` decimal-safe; safe-area padding on all sides; vitest includes `tests/unit` + `src`.
+- Seed: `scripts/build-seed.mjs` -> `public/seed/*.json` (876 exercises, 12 equipment, 17 muscles; committed). `src/lib/seed.ts` `seedIfNeeded` (transactional bulkPut, versioned via `meta`, skips user-modified/custom/deleted rows).
+- UI: `/exercises` (debounced search, equipment + muscle selects, count, paged 50 at a time), `/exercise?id=`, `/exercises/new` (also edit via `?id=`), `/about`, `docs/THIRD_PARTY.md`.
+- Decisions: null and "body only" equipment both -> "Body Only"; exercise names kept as in source; pagination ("Show more") instead of virtualization; Unarchive offered for custom exercises.
+
 ## Decisions
 - Removed create-next-app's `cacheComponents`/turbopack Tailwind config; plain postcss so webpack and turbopack both work.
 - System font stack (no Google font fetch → builds offline).
@@ -18,7 +24,7 @@
 Prisma: `DATABASE_URL=postgresql://u:p@localhost/x npx prisma validate`.
 
 ## Results
-lint, typecheck, vitest (8 tests), build, Playwright smoke (Pixel 7): all pass.
+lint, typecheck, vitest (23 tests), build, Playwright (3 tests, Pixel 7): all pass.
 
 ## Known gaps / next
-Seed script + exercise UI (B), logger/history (C), service worker/offline (D).
+Logger/history (C), exercise history section (placeholder now), service worker/offline (D).

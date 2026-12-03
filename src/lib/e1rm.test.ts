@@ -16,4 +16,11 @@ describe("e1rm (Epley)", () => {
     expect(e1rm(0, 5)).toBeNull();
     expect(e1rm(100, null)).toBeNull();
   });
+  it("null for fractional or non-finite input", () => {
+    expect(e1rm(100, 2.5)).toBeNull();
+    expect(e1rm(100, NaN)).toBeNull();
+    expect(e1rm(Infinity, 5)).toBeNull();
+    expect(e1rm(-5, 5)).toBeNull();
+    expect(e1rm(Number.MAX_VALUE, 10)).toBeNull();
+  });
 });

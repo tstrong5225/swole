@@ -1,0 +1,93 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db, touch } from "@/lib/db";
+import { TYPE_LABELS } from "@/lib/exercises";
+import { useSeeded } from "@/lib/useSeeded";
+
+export function ExerciseDetail() {
+  const id = useSearchParams().get("id") ?? "";
+  const router = useRouter();
+  const seeded = useSeeded();
+  const ready = seeded === "ready";
+  const data = useLiveQuery(async () => {
+    if (!ready || !id) return null;
+    const exercise = await db.exercise.get(id);
+    if (!exercise) return { exercise: null, equipment: null, muscles: new Map<string, string>() };
+    const equipment = exercise.equipmentId ? ((await db.equipment.get(exercise.equipmentId)) ?? null) : null;
+    const ms = await db.muscle.bulkGet([...exercise.primaryMuscleIds, ...exercise.secondaryMuscleIds]);
+    return { exercise, equipment, muscles: new Map(ms.filter(Boolean).map((m) => [m!.id, m!.name])) };
+  }, [ready, id]);
+
+  if (!ready || data === undefined) return <p role="status" className="text-muted">Loading exercise library...</p>;
+  const ex = data?.exercise;
+  if (!ex || ex.deletedAt !== null)
+    return (
+      <div>
+        <p>Exercise not found.</p>
+        <Link href="/exercises" className="text-accent">Back to exercises</Link>
+      </div>
+    );
+  const names = (ids: string[]) => ids.map((m) => data.muscles.get(m)).filter(Boolean).join(", ") || "—";
+  const custom = ex.source === "custom";
+
+  async function archive() {
+    if (!confirm(`Archive "${ex!.name}"? It will be hidden from the library; history is kept.`)) return;
+    await touch(db.exercise, ex!.id, { archived: true });
+    router.push("/exercises");
+  }
+  async function unarchive() {
+    await touch(db.exercise, ex!.id, { archived: false });
+  }
+
+  return (
+    <article>
+      <Link href="/exercises" className="inline-block py-2 text-sm text-muted">← Exercises</Link>
+      <h1 className="text-2xl font-bold tracking-tight">{ex.name}</h1>
+      {ex.archived && <p className="mt-1 text-sm text-accent">Archived</p>}
+      <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-2xl border border-border bg-surface p-4 text-sm">
+        <dt className="text-muted">Equipment</dt><dd>{data.equipment?.name ?? "—"}</dd>
+        <dt className="text-muted">Primary muscles</dt><dd>{names(ex.primaryMuscleIds)}</dd>
+        <dt className="text-muted">Secondary muscles</dt><dd>{names(ex.secondaryMuscleIds)}</dd>
+        <dt className="text-muted">Type</dt><dd>{TYPE_LABELS[ex.type]}</dd>
+        {ex.level && (<><dt className="text-muted">Level</dt><dd className="capitalize">{ex.level}</dd></>)}
+        {ex.force && (<><dt className="text-muted">Force</dt><dd className="capitalize">{ex.force}</dd></>)}
+        {ex.mechanic && (<><dt className="text-muted">Mechanic</dt><dd className="capitalize">{ex.mechanic}</dd></>)}
+        <dt className="text-muted">Category</dt><dd className="capitalize">{ex.category}</dd>
+      </dl>
+      {custom && (
+        <div className="mt-3 flex gap-2">
+          <Link
+            href={`/exercises/new?id=${encodeURIComponent(ex.id)}`}
+            className="flex h-12 flex-1 items-center justify-center rounded-xl border border-border bg-surface font-medium"
+          >
+            Edit
+          </Link>
+          {ex.archived ? (
+            <button type="button" onClick={() => void unarchive()} className="h-12 flex-1 rounded-xl border border-border bg-surface font-medium">
+              Unarchive
+            </button>
+          ) : (
+            <button type="button" onClick={() => void archive()} className="h-12 flex-1 rounded-xl border border-border bg-surface font-medium text-red-400">
+              Archive
+            </button>
+          )}
+        </div>
+      )}
+      {ex.instructions.length > 0 && (
+        <details className="mt-4 rounded-2xl border border-border bg-surface p-4" open>
+          <summary className="cursor-pointer font-semibold">Instructions</summary>
+          <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm">
+            {ex.instructions.map((s, i) => (<li key={i}>{s}</li>))}
+          </ol>
+        </details>
+      )}
+      <section className="mt-4 rounded-2xl border border-border bg-surface p-4">
+        <h2 className="font-semibold">History</h2>
+        <p className="mt-1 text-sm text-muted">No history yet</p>
+      </section>
+    </article>
+  );
+}

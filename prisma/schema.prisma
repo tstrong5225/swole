@@ -6,6 +6,52 @@ datasource db {
   provider = "postgresql"
 }
 
+enum ExerciseType {
+  weight_reps
+  bodyweight_reps
+  assisted_bodyweight
+  duration
+  distance
+}
+
+enum Source {
+  seed
+  custom
+}
+
+enum WorkoutSource {
+  app
+  strong_import
+}
+
+enum SetType {
+  normal
+  warmup
+  drop
+  failure
+}
+
+enum WeightUnit {
+  lbs
+  kg
+}
+
+enum DistanceUnit {
+  mi
+  km
+  m
+}
+
+enum ImportStatus {
+  pending
+  done
+  failed
+}
+
+enum Theme {
+  dark
+}
+
 // Every model: client-generated string id, userId, epoch-ms timestamps, soft delete.
 
 model Exercise {
@@ -15,7 +61,7 @@ model Exercise {
   updatedAt          BigInt   @map("updated_at")
   deletedAt          BigInt?  @map("deleted_at")
   name               String
-  type               String
+  type               ExerciseType
   category           String
   level              String?
   force              String?
@@ -24,7 +70,7 @@ model Exercise {
   primaryMuscleIds   String[] @map("primary_muscle_ids")
   secondaryMuscleIds String[] @map("secondary_muscle_ids")
   instructions       String[]
-  source             String
+  source             Source
   seedId             String?  @map("seed_id")
   archived           Boolean  @default(false)
 
@@ -40,7 +86,7 @@ model Equipment {
   updatedAt BigInt  @map("updated_at")
   deletedAt BigInt? @map("deleted_at")
   name      String
-  source    String
+  source    Source
 
   @@index([userId, updatedAt])
   @@map("equipment")
@@ -53,7 +99,7 @@ model Muscle {
   updatedAt BigInt  @map("updated_at")
   deletedAt BigInt? @map("deleted_at")
   name      String
-  source    String
+  source    Source
 
   @@index([userId, updatedAt])
   @@map("muscle")
@@ -83,7 +129,7 @@ model Workout {
   startedAt BigInt  @map("started_at")
   endedAt   BigInt? @map("ended_at")
   notes     String  @default("")
-  source    String
+  source    WorkoutSource
 
   @@index([userId, updatedAt])
   @@index([userId, startedAt])
@@ -116,13 +162,13 @@ model WorkoutSet {
   deletedAt         BigInt? @map("deleted_at")
   workoutExerciseId String  @map("workout_exercise_id")
   order             Int
-  setType           String  @map("set_type")
+  setType           SetType @map("set_type")
   weight            Float?
-  weightUnit        String  @map("weight_unit")
+  weightUnit        WeightUnit @map("weight_unit")
   reps              Int?
   seconds           Int?
   distance          Float?
-  distanceUnit      String? @map("distance_unit")
+  distanceUnit      DistanceUnit? @map("distance_unit")
   rpe               Float?
   completedAt       BigInt? @map("completed_at")
   note              String  @default("")
@@ -187,7 +233,7 @@ model ImportRun {
   deletedAt BigInt? @map("deleted_at")
   kind      String
   filename  String?
-  status    String
+  status    ImportStatus
   rowCount  Int     @map("row_count")
   summary   String  @default("")
 
@@ -202,9 +248,9 @@ model Settings {
   createdAt        BigInt  @map("created_at")
   updatedAt        BigInt  @map("updated_at")
   deletedAt        BigInt? @map("deleted_at")
-  weightUnit       String  @map("weight_unit")
+  weightUnit       WeightUnit @map("weight_unit")
   restTimerSeconds Int     @default(90) @map("rest_timer_seconds")
-  theme            String  @default("dark")
+  theme            Theme   @default(dark)
 
   @@index([userId, updatedAt])
   @@map("settings")

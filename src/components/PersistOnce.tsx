@@ -5,7 +5,7 @@ import { requestPersistOnce } from "@/lib/storage";
 
 export function PersistOnce() {
   useEffect(() => {
-    void requestPersistOnce();
+    void requestPersistOnce().catch(() => {});
   }, []);
   return null;
 }

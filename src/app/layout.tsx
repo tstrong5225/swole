@@ -22,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body className="min-h-dvh">
         <PersistOnce />
-        <main className="mx-auto max-w-2xl px-4 pt-6 pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+1.5rem)]">
+        <main className="mx-auto max-w-2xl pt-[calc(env(safe-area-inset-top)+1.5rem)] pr-[calc(env(safe-area-inset-right)+1rem)] pl-[calc(env(safe-area-inset-left)+1rem)] pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+1.5rem)]">
           {children}
         </main>
         <TabBar />

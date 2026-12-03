@@ -15,6 +15,13 @@ describe("units", () => {
   it("rounds", () => {
     expect(roundTo(1.25, 1)).toBe(1.3);
     expect(roundTo(135, 1)).toBe(135);
+    expect(roundTo(1.005, 2)).toBe(1.01);
+    expect(roundTo(2.675, 2)).toBe(2.68);
+    expect(roundTo(0.285, 2)).toBe(0.29);
+    expect(roundTo(-1.005, 2)).toBe(-1.01);
+    expect(roundTo(1e-7, 1)).toBe(0);
+    expect(roundTo(2.5, 0)).toBe(3);
+    expect(roundTo(NaN)).toBeNaN();
   });
   it("formats, keeping null and 0 distinct", () => {
     expect(formatWeight(135, "lbs")).toBe("135 lbs");

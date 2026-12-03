@@ -8,6 +8,7 @@ import type {
   Muscle,
   Routine,
   RoutineExercise,
+  Meta,
   Settings,
   SyncFields,
   Workout,
@@ -30,6 +31,8 @@ export class SwoleDB extends Dexie {
   bodyMetric!: Table<BodyMetric, string>;
   importRun!: Table<ImportRun, string>;
   settings!: Table<Settings, string>;
+  /** Device-local key/value (not synced): seed version etc. */
+  meta!: Table<Meta, string>;
 
   constructor(name = "swole") {
     super(name);
@@ -46,6 +49,10 @@ export class SwoleDB extends Dexie {
       bodyMetric: "id, [userId+updatedAt], metric, measuredAt",
       importRun: "id, [userId+updatedAt]",
       settings: "id, [userId+updatedAt]",
+    });
+    this.version(2).stores({
+      settings: "id, &userId, [userId+updatedAt]",
+      meta: "key",
     });
   }
 }
@@ -84,4 +91,17 @@ export function softDelete<T extends SyncFields>(
   now: number = Date.now(),
 ): Promise<number> {
   return table.update(id, { deletedAt: now, updatedAt: now } as never);
+}
+
+export const DEFAULT_SETTINGS = { weightUnit: "lbs", restTimerSeconds: 90, theme: "dark" } as const;
+
+/** Return the user's settings row, creating it with defaults if missing. Race-safe (id == userId). */
+export async function ensureSettings(database: SwoleDB = db, userId = LOCAL_USER_ID): Promise<Settings> {
+  return database.transaction("rw", database.settings, async () => {
+    const existing = await database.settings.get(userId);
+    if (existing) return existing;
+    const row: Settings = newRow({ id: userId, userId, ...DEFAULT_SETTINGS });
+    await database.settings.add(row);
+    return row;
+  });
 }
