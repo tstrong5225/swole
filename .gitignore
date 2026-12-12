@@ -51,3 +51,4 @@ next-env.d.ts
 *.tsbuildinfo
 docs/*.out
 docs/*.err
+/public/sw-version.js

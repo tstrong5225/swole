@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it } from "vitest";
 import { ensureSettings, SwoleDB, touch } from "@/lib/db";
-import { seedIfNeeded, SEED_VERSION, type SeedData } from "@/lib/seed";
+import { seedIfNeeded, SEED_VERSION, verifySeedPayload, type SeedData } from "@/lib/seed";
 
 const read = <T>(f: string): T => JSON.parse(readFileSync(`public/seed/${f}.json`, "utf8"));
 const data: SeedData = {
@@ -94,5 +94,17 @@ describe("seedIfNeeded", () => {
     const [a, b] = await Promise.all([ensureSettings(db), ensureSettings(db)]);
     expect(a.id).toBe(b.id);
     expect(await db.settings.count()).toBe(1);
+  });
+});
+
+describe("seed payload verification", () => {
+  const manifest = read<{ version: number }>("manifest");
+  it("manifest matches the shipped files", () => {
+    expect(() => verifySeedPayload(manifest, data)).not.toThrow();
+    expect(manifest.version).toBe(SEED_VERSION);
+  });
+  it("rejects stale/mismatched payloads", () => {
+    expect(() => verifySeedPayload({ ...manifest, version: SEED_VERSION - 1 }, data)).toThrow(/out of date/);
+    expect(() => verifySeedPayload(manifest, { ...data, exercises: data.exercises.slice(1) })).toThrow(/does not match/);
   });
 });

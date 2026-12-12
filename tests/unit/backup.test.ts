@@ -10,7 +10,7 @@ import {
   validateBackup,
   type Backup,
 } from "@/lib/backup";
-import { SwoleDB, newRow } from "@/lib/db";
+import { LOCAL_USER_ID, SwoleDB, newRow } from "@/lib/db";
 import { seedIfNeeded, type SeedData } from "@/lib/seed";
 import type { Exercise, WorkoutSet } from "@/lib/types";
 
@@ -211,6 +211,58 @@ describe("validateBackup", () => {
     const res = await restoreBackup({ format: "nope" }, { mode: "replace", database: db, loadSeed });
     expect(res.ok).toBe(false);
     expect(await db.workout.count()).toBe(before);
+  });
+});
+
+describe("backup hardening (E3)", () => {
+  const wk = (id: string, endedAt: number | null) =>
+    newRow({ id, name: "W", startedAt: 1, endedAt, notes: "", source: "app" as const });
+
+  it("replace with failing seed fetch changes nothing", async () => {
+    await db.workout.add(wk("keep", 5) as never);
+    const backup = await exportBackup(db);
+    const res = await restoreBackup(backup, {
+      mode: "replace",
+      database: db,
+      loadSeed: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(res.ok).toBe(false);
+    expect(res.ok === false && res.errors[0]).toMatch(/Nothing was changed/);
+    expect(await db.exercise.count()).toBe(2);
+  });
+  it("replace rebuilds the seed catalog", async () => {
+    const backup = await exportBackup(db);
+    expect((await restoreBackup(backup, { mode: "replace", database: db, loadSeed })).ok).toBe(true);
+    expect(await db.exercise.count()).toBe(2);
+  });
+  it("rejects foreign user ids, duplicate ids and proto keys", async () => {
+    await db.workout.add(wk("w1", 5) as never);
+    const mk = async () => JSON.parse(JSON.stringify(await exportBackup(db)));
+    let b = await mk();
+    b.userId = "other";
+    expect(validateBackup(b).ok).toBe(false);
+    b = await mk();
+    b.tables.workout[0].userId = "other";
+    expect(validateBackup(b).errors.join()).toMatch(/different user/);
+    b = await mk();
+    b.tables.workout.push({ ...b.tables.workout[0] });
+    b.counts.workout = 2;
+    expect(validateBackup(b).errors.join()).toMatch(/duplicate/);
+    b = JSON.parse(JSON.stringify(await exportBackup(db)).replace('"tables":{', '"tables":{"__proto__":{"x":1},'));
+    expect(validateBackup(b).errors.join()).toMatch(/forbidden/);
+    expect(LOCAL_USER_ID).toBeTruthy();
+  });
+  it("rejects more than one active workout (replace and merge)", async () => {
+    await db.workout.bulkAdd([wk("a1", null), wk("a2", null)] as never[]);
+    const backup = await exportBackup(db);
+    const fresh = new SwoleDB(`b-${Math.random()}`);
+    for (const mode of ["replace", "merge"] as const) {
+      const res = await restoreBackup(backup, { mode, database: fresh, loadSeed });
+      expect(res.ok).toBe(false);
+      expect(await fresh.workout.count()).toBe(0);
+    }
   });
 });
 

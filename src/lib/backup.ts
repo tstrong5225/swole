@@ -1,6 +1,6 @@
 import type { Table } from "dexie";
 import { db, LOCAL_USER_ID, type SwoleDB } from "./db";
-import { isUserOwned, seedIfNeeded, type SeedData } from "./seed";
+import { applySeedRows, fetchSeedData, isUserOwned, seedIfNeeded, SEED_VERSION, type SeedData } from "./seed";
 
 export const BACKUP_FORMAT = "swole-backup";
 export const BACKUP_VERSION = 1;
@@ -153,6 +153,8 @@ export function validateBackup(obj: unknown, currentSchemaVersion: number = db.v
     err(`Backup uses a newer database schema (${obj.appSchemaVersion} > ${Math.round(currentSchemaVersion)}). Update the app.`);
   }
   if (typeof obj.userId !== "string" || !obj.userId) err("userId must be a non-empty string.");
+  else if (obj.userId !== LOCAL_USER_ID) err(`Backup belongs to a different user ("${obj.userId}"); it cannot be restored here.`);
+  if (hasForbiddenKey(obj)) err("Backup contains forbidden keys (__proto__, constructor, prototype).");
   if (!isObj(obj.counts)) err("counts is missing.");
   if (!isObj(obj.tables)) {
     err("tables is missing.");
@@ -176,6 +178,7 @@ export function validateBackup(obj: unknown, currentSchemaVersion: number = db.v
         if (!(k in row) || !check(row[k])) err(`${t}[${i}].${k} is missing or invalid.`);
       }
       if (typeof row.id === "string") {
+        if (row.userId !== LOCAL_USER_ID) err(`${t}[${i}] belongs to a different user ("${String(row.userId)}").`);
         if (seen.has(row.id)) err(`${t}[${i}] has duplicate id "${row.id}".`);
         seen.add(row.id);
         if (t === "settings" && row.id !== row.userId) err(`settings[${i}].id must equal userId.`);
@@ -184,6 +187,16 @@ export function validateBackup(obj: unknown, currentSchemaVersion: number = db.v
   }
   return { ok: errors.length === 0, errors };
 }
+
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+function hasForbiddenKey(v: unknown, depth = 0): boolean {
+  if (depth > 6 || typeof v !== "object" || v === null) return false;
+  if (Array.isArray(v)) return v.some((x) => hasForbiddenKey(x, depth + 1));
+  return Object.keys(v).some((k) => FORBIDDEN_KEYS.has(k) || hasForbiddenKey((v as Record<string, unknown>)[k], depth + 1));
+}
+
+const isActiveWorkout = (w: { endedAt?: unknown; deletedAt?: unknown }) => w.endedAt === null && w.deletedAt === null;
+const ONE_ACTIVE_MSG = "The backup would leave more than one workout in progress. Finish or discard the extra workout and export again.";
 
 function pick(table: BackupTable, row: Record<string, unknown>): Row {
   const out: Record<string, unknown> = {};
@@ -247,6 +260,23 @@ export async function restoreBackup(
   const v = validateBackup(obj, database.verno);
   if (!v.ok) return { ok: false, errors: v.errors };
   const backup = obj as Backup;
+  if (opts.mode === "replace" && backup.tables.workout.filter(isActiveWorkout).length > 1) {
+    return { ok: false, errors: [ONE_ACTIVE_MSG] };
+  }
+  // Load seed data BEFORE touching anything, so a failed fetch changes nothing.
+  let seed: SeedData | null = null;
+  if (opts.mode === "replace") {
+    try {
+      seed = await (opts.loadSeed ?? fetchSeedData)();
+    } catch (e) {
+      return {
+        ok: false,
+        errors: [
+          `Could not load the built-in exercise data (${e instanceof Error ? e.message : String(e)}). Nothing was changed; check your connection and try again.`,
+        ],
+      };
+    }
+  }
   const rows = {} as Record<BackupTable, Row[]>;
   for (const t of BACKUP_TABLES) rows[t] = backup.tables[t].map((r) => pick(t, r));
   const applied = {} as Record<BackupTable, number>;
@@ -261,6 +291,8 @@ export async function restoreBackup(
           applied[t] = rows[t].length;
         }
         await database.meta.bulkDelete(META_RESET_ON_REPLACE);
+        await applySeedRows(database, seed as SeedData);
+        await database.meta.put({ key: "seedVersion", value: SEED_VERSION });
         return;
       }
       const isActive = (w: Row) => w.endedAt === null && w.deletedAt === null;
@@ -278,6 +310,7 @@ export async function restoreBackup(
         await table.bulkPut(wins);
         applied[t] = wins.length;
       }
+      if ((await database.workout.filter(isActiveWorkout).count()) > 1) throw new Error(ONE_ACTIVE_MSG);
     });
   } catch (e) {
     return { ok: false, errors: [`Restore failed and nothing was changed: ${e instanceof Error ? e.message : String(e)}`] };

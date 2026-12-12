@@ -62,3 +62,11 @@ lint, typecheck, build green. Vitest 79 tests (12 files). Playwright (Pixel 7) 5
 - `src/lib/backup.ts`: `exportBackup`, hand-written `validateBackup`, atomic `restoreBackup` (replace/merge), `exportWorkoutsCsv`, last-backup/nudge helpers. UI: Settings "Backup" section (`BackupSection`) and dismissible Workout-tab nudge (`BackupNudge`, >7 days or never, needs a finished workout; dismissal lasts 7 days). Formats in `docs/BACKUP.md`.
 - Decisions: unmodified seed rows are omitted from backups and re-seeded; replace resets `seedVersion`/rest-timer meta; merge refuses when both sides have different active workouts; only JSON export updates "Last backup".
 - Tests: tests/unit/backup.test.ts (15), tests/e2e/backup.spec.ts.
+
+## Chunk E3 — Codex review fixes for E1/E2 (done)
+- SW: `prebuild` runs `scripts/stamp-sw.mjs` → gitignored `public/sw-version.js` (revision = content hash + git rev + time) and `public/seed/manifest.json`. Cache is `swole-<revision>`; install stages into its own cache, fails (old worker/cache stay) on any non-200/redirected/opaque precache response; activate deletes old caches. No mid-workout reload.
+- Seed: fetched as `/seed/*.json?v=<SEED_VERSION>` (SW cache-first by full URL); `fetchSeedData` verifies manifest version + counts before the marker is written (throws → SeedError path).
+- Backup: replace loads seed first (failure aborts, nothing changed) and writes rebuilt seed rows in the same transaction. Validation: userId must equal LOCAL_USER_ID (envelope + rows), duplicate ids, `__proto__`/`constructor`/`prototype` keys, ≤1 active workout (replace: backup; merge: result, rolled back).
+- SW bypasses Range requests; never caches redirected / non-200 / opaque responses.
+- OfflineStatus asks the active worker for its cache name and requires `/`, `/exercises`, `/history`, `/settings` + 4 seed URLs; rechecks on mount and `controllerchange`.
+- Known/accepted: unknown offline routes still fall back to cached `/` (client router shows not-found).
