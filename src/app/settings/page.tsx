@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { BackupSection } from "@/components/BackupSection";
 import { PageHeader } from "@/components/PageHeader";
 import { SettingsForm } from "@/components/SettingsForm";
 import { StorageStatus } from "@/components/StorageStatus";
@@ -8,6 +9,7 @@ export default function SettingsPage() {
     <>
       <PageHeader title="Settings" />
       <SettingsForm />
+      <BackupSection />
       <div className="mt-4"><StorageStatus /></div>
       <Link
         href="/about"

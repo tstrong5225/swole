@@ -57,3 +57,8 @@ lint, typecheck, build green. Vitest 79 tests (12 files). Playwright (Pixel 7) 5
 - `RegisterSW` (prod only, after load), Settings "Offline ready" line, `no-cache` headers for `/sw.js` + `/sw-lib.js`.
 - Limitations: chunks loaded only by interactions never visited online aren't precached until first use; HTML updates on next online navigation.
 - Results: lint, typecheck, build green; vitest 82; Playwright 6 passed + 1 skipped (screenshots); offline spec run 3x.
+
+## Chunk E2 — backup export/restore + workouts CSV (done)
+- `src/lib/backup.ts`: `exportBackup`, hand-written `validateBackup`, atomic `restoreBackup` (replace/merge), `exportWorkoutsCsv`, last-backup/nudge helpers. UI: Settings "Backup" section (`BackupSection`) and dismissible Workout-tab nudge (`BackupNudge`, >7 days or never, needs a finished workout; dismissal lasts 7 days). Formats in `docs/BACKUP.md`.
+- Decisions: unmodified seed rows are omitted from backups and re-seeded; replace resets `seedVersion`/rest-timer meta; merge refuses when both sides have different active workouts; only JSON export updates "Last backup".
+- Tests: tests/unit/backup.test.ts (15), tests/e2e/backup.spec.ts.
