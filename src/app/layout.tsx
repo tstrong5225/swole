@@ -3,6 +3,7 @@ import "./globals.css";
 import { TabBar } from "@/components/TabBar";
 import { PersistOnce } from "@/components/PersistOnce";
 import { ResumeBanner } from "@/components/ResumeBanner";
+import { RegisterSW } from "@/components/RegisterSW";
 import { RestTimerBar } from "@/components/RestTimerBar";
 
 export const metadata: Metadata = {
@@ -24,6 +25,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body className="min-h-dvh">
         <PersistOnce />
+        <RegisterSW />
         <main className="mx-auto max-w-2xl pt-[calc(env(safe-area-inset-top)+1.5rem)] pr-[calc(env(safe-area-inset-right)+1rem)] pl-[calc(env(safe-area-inset-left)+1rem)] pb-[calc(var(--tabbar-h)+env(safe-area-inset-bottom)+1.5rem)]">
           <ResumeBanner />
           {children}

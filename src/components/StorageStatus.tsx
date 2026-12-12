@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { OfflineStatus } from "./OfflineStatus";
 import {
   getEstimate,
   getPersistStatus,
@@ -48,6 +49,7 @@ export function StorageStatus() {
       <p role="status" aria-live="polite" data-testid="persist-status" className="mt-1 text-sm text-muted">
         {status === null ? "Checking…" : LABEL[status]}
       </p>
+      <OfflineStatus />
       {error && (
         <p role="alert" className="mt-1 text-sm text-red-400">
           The request failed. Try again.

@@ -50,3 +50,10 @@ lint, typecheck, build green. Vitest 79 tests (12 files). Playwright (Pixel 7) 5
 - Not covered by tests: modal Tab trap/focus restore/scroll lock; delete and Done double-tap guards.
 - Chunk D (not started): service worker + offline reload test, then sync (Neon), auth that can add users (userId already on every row), export/restore, Strong importer (behind NEXT_PUBLIC_FEATURE_STRONG_IMPORT, needs Tyler's CSV), charts, deploy.
 - Deploy blockers (Tyler): GitHub repo (gh not logged in on the box; the GitHub connector cannot create repos), Neon account + DATABASE_URL, Vercel project (box VERCEL_TOKEN only reaches team phoenix-performance / pffl-web).
+
+## Chunk E1 — service worker + offline (done)
+- `public/sw.js` + pure helpers `public/sw-lib.js` (unit-tested). Install precaches 8 route HTMLs (keyed by pathname, query ignored), manifest, icons, `/seed/*.json`, and the hashed `/_next/static` assets parsed from that HTML. Navigations: network-first (3s timeout) -> cached same path -> cached `/`. `/_next/static/**`: cache-first. Other same-origin GETs: stale-while-revalidate. Non-GET/cross-origin/`/sw.js` untouched. Cache `swole-v1` (bump in sw-lib.js); old `swole-*` caches deleted on activate; skipWaiting + claim, no forced reload.
+- RSC/prefetch requests are not cached: offline they fail and Next falls back to a full navigation, which is served from the cache (tested).
+- `RegisterSW` (prod only, after load), Settings "Offline ready" line, `no-cache` headers for `/sw.js` + `/sw-lib.js`.
+- Limitations: chunks loaded only by interactions never visited online aren't precached until first use; HTML updates on next online navigation.
+- Results: lint, typecheck, build green; vitest 82; Playwright 6 passed + 1 skipped (screenshots); offline spec run 3x.
