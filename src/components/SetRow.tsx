@@ -26,12 +26,15 @@ export function SetRow({
   type,
   previous,
   restSeconds,
+  onCompleted,
 }: {
   set: WorkoutSet;
   label: string;
   type: ExerciseType;
   previous: WorkoutSet | null;
   restSeconds: number;
+  /** Called after a set is completed; tells whether the rest timer should start (supersets defer it). */
+  onCompleted?: (setId: string) => { startRest: boolean };
 }) {
   const fields = fieldsFor(type);
   const [text, setText] = useState<Record<Field, string>>({
@@ -114,7 +117,8 @@ export function SetRow({
         return;
       }
       setError(null);
-      if (restSeconds > 0) await setRestEndsAt(startRest(Date.now(), restSeconds));
+      const { startRest: rest } = onCompleted?.(set.id) ?? { startRest: true };
+      if (rest && restSeconds > 0) await setRestEndsAt(startRest(Date.now(), restSeconds));
     } finally {
       busy.current = false;
       setPending(false);
@@ -130,7 +134,11 @@ export function SetRow({
   const badge = SET_TYPE_LETTER[set.setType] || label;
 
   return (
-    <li className={set.setType === "warmup" ? "opacity-70" : ""} data-testid="set-row">
+    <li
+      className={`rounded-lg focus-within:ring-2 focus-within:ring-accent/60 ${set.setType === "warmup" ? "opacity-70" : ""}`}
+      data-testid="set-row"
+      data-set-id={set.id}
+    >
       <div
         className="grid items-center gap-1 py-1"
         style={{ gridTemplateColumns: `2.75rem minmax(3.25rem,1fr) repeat(${fields.length}, 4.25rem) 2.75rem 2.75rem` }}
@@ -162,6 +170,7 @@ export function SetRow({
               <input
                 aria-label={`Set ${label} ${name}${isW ? ` (${set.weightUnit})` : ""}`}
                 aria-invalid={fieldErr[f] ? true : undefined}
+                data-field={f}
                 inputMode={f === "reps" || f === "seconds" ? "numeric" : "decimal"}
                 placeholder={ph[f]}
                 value={text[f]}

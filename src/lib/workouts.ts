@@ -1,8 +1,10 @@
 import { db, newRow, type SwoleDB } from "./db";
 import {
   defaultWorkoutName,
+  gatherOrder,
   hasData,
   missingForComplete,
+  moveInOrder,
   pickPreviousSet,
 } from "./workoutLogic";
 import type { Workout, WorkoutExercise, WorkoutSet } from "./types";
@@ -180,6 +182,7 @@ export async function finishWorkout(
         continue;
       await d.workoutExercise.update(we.id, stamp(now));
     }
+    await dissolveSmallGroups(id, d, now);
     await d.workout.update(id, { endedAt: now, updatedAt: now });
     return { ok: true };
   });
@@ -264,12 +267,87 @@ export async function removeExerciseFromWorkout(
         .toArray();
       for (const s of sets) await d.workoutSet.update(s.id, stamp(now));
       await d.workoutExercise.update(id, stamp(now));
+      await dissolveSmallGroups(we.workoutId, d, now);
       return { ok: true };
     },
   );
 }
 
-/** Swap an exercise with its neighbour and renumber orders 0..n-1. */
+async function liveExercises(workoutId: string, d: SwoleDB) {
+  return (
+    await d.workoutExercise
+      .where("workoutId")
+      .equals(workoutId)
+      .filter(alive)
+      .toArray()
+  ).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+}
+
+/** A superset needs 2+ members: clear the group on any exercise left alone in its group. */
+async function dissolveSmallGroups(workoutId: string, d: SwoleDB, now: number) {
+  const all = await liveExercises(workoutId, d);
+  const size = new Map<number, number>();
+  for (const x of all)
+    if (x.supersetGroup !== null)
+      size.set(x.supersetGroup, (size.get(x.supersetGroup) ?? 0) + 1);
+  for (const x of all)
+    if (x.supersetGroup !== null && (size.get(x.supersetGroup) ?? 0) < 2)
+      await d.workoutExercise.update(x.id, { supersetGroup: null, updatedAt: now });
+}
+
+/**
+ * Group 2+ ungrouped exercises of the active workout into a new superset. Members are gathered
+ * next to the first selected exercise (relative order kept) and orders are renumbered 0..n-1.
+ */
+export async function makeSuperset(
+  workoutExerciseIds: string[],
+  d: SwoleDB = db,
+  now = Date.now(),
+): Promise<Result> {
+  const ids = [...new Set(workoutExerciseIds)];
+  if (ids.length < 2) return fail("need_two");
+  return d.transaction("rw", d.workout, d.workoutExercise, async (): Promise<Result> => {
+    const picked = await d.workoutExercise.bulkGet(ids);
+    if (picked.some((x) => !x || !alive(x))) return fail("not_found");
+    const wid = picked[0]!.workoutId;
+    if (picked.some((x) => x!.workoutId !== wid)) return fail("mixed_workouts");
+    if (picked.some((x) => x!.supersetGroup !== null)) return fail("already_grouped");
+    const w = await d.workout.get(wid);
+    if (!w || !isActive(w)) return fail("not_active");
+    const all = await liveExercises(wid, d);
+    const group = all.reduce((m, x) => Math.max(m, x.supersetGroup ?? 0), 0) + 1;
+    const ordered = gatherOrder(all, new Set(ids));
+    const sel = new Set(ids);
+    for (let k = 0; k < ordered.length; k++) {
+      const x = ordered[k];
+      const changes: Partial<WorkoutExercise> = {};
+      if (x.order !== k) changes.order = k;
+      if (sel.has(x.id)) changes.supersetGroup = group;
+      if (Object.keys(changes).length)
+        await d.workoutExercise.update(x.id, { ...changes, updatedAt: now });
+    }
+    return { ok: true };
+  });
+}
+
+/** Dissolve the whole superset that `workoutExerciseId` belongs to. */
+export async function ungroupSuperset(
+  workoutExerciseId: string,
+  d: SwoleDB = db,
+  now = Date.now(),
+): Promise<Result> {
+  return d.transaction("rw", d.workoutExercise, async (): Promise<Result> => {
+    const we = await d.workoutExercise.get(workoutExerciseId);
+    if (!we || !alive(we)) return fail("not_found");
+    if (we.supersetGroup === null) return { ok: true };
+    for (const x of await liveExercises(we.workoutId, d))
+      if (x.supersetGroup === we.supersetGroup)
+        await d.workoutExercise.update(x.id, { supersetGroup: null, updatedAt: now });
+    return { ok: true };
+  });
+}
+
+/** Move one step; a grouped exercise only reorders inside its superset, others hop whole groups. */
 export async function moveExercise(
   id: string,
   dir: "up" | "down",
@@ -279,20 +357,17 @@ export async function moveExercise(
   return d.transaction("rw", d.workoutExercise, async (): Promise<Result> => {
     const me = await d.workoutExercise.get(id);
     if (!me || !alive(me)) return fail("not_found");
-    const all = (
-      await d.workoutExercise
-        .where("workoutId")
-        .equals(me.workoutId)
-        .filter(alive)
-        .toArray()
-    ).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
-    const i = all.findIndex((x) => x.id === id);
-    const j = dir === "up" ? i - 1 : i + 1;
-    if (j < 0 || j >= all.length) return fail("edge");
-    [all[i], all[j]] = [all[j], all[i]];
-    for (let k = 0; k < all.length; k++)
-      if (all[k].order !== k)
-        await d.workoutExercise.update(all[k].id, { order: k, updatedAt: now });
+    const all = await liveExercises(me.workoutId, d);
+    const next = moveInOrder(
+      all.map((x) => ({ id: x.id, group: x.supersetGroup })),
+      id,
+      dir,
+    );
+    if (!next) return fail("edge");
+    const byId = new Map(all.map((x) => [x.id, x]));
+    for (let k = 0; k < next.length; k++)
+      if (byId.get(next[k].id)!.order !== k)
+        await d.workoutExercise.update(next[k].id, { order: k, updatedAt: now });
     return { ok: true };
   });
 }

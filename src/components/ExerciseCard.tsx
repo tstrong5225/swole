@@ -4,12 +4,21 @@ import Link from "next/link";
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Exercise, WorkoutExercise, WorkoutSet } from "@/lib/types";
-import { setLabels } from "@/lib/workoutLogic";
-import { addSet, moveExercise, previousSetFor, removeExerciseFromWorkout } from "@/lib/workouts";
+import { setLabels, type SupersetInfo } from "@/lib/workoutLogic";
+import {
+  addSet,
+  moveExercise,
+  previousSetFor,
+  removeExerciseFromWorkout,
+  ungroupSuperset,
+} from "@/lib/workouts";
 import { ActionSheet, ConfirmDialog } from "./Dialog";
 import { SetRow } from "./SetRow";
 
 const headCls = "text-center text-xs uppercase text-muted";
+
+const GROUP_COLORS = ["#c6ff3d", "#38bdf8", "#fb923c", "#f472b6"];
+export const groupColor = (letter: string) => GROUP_COLORS[(letter.charCodeAt(0) - 65) % GROUP_COLORS.length];
 
 export function ExerciseCard({
   we,
@@ -18,6 +27,12 @@ export function ExerciseCard({
   restSeconds,
   isFirst,
   isLast,
+  ss,
+  selecting,
+  selected,
+  onToggleSelect,
+  onStartSelect,
+  onSetCompleted,
 }: {
   we: WorkoutExercise;
   exercise: Exercise | null;
@@ -25,6 +40,13 @@ export function ExerciseCard({
   restSeconds: number;
   isFirst: boolean;
   isLast: boolean;
+  /** Superset position when this exercise is in a superset. */
+  ss?: SupersetInfo;
+  selecting: boolean;
+  selected: boolean;
+  onToggleSelect: () => void;
+  onStartSelect: () => void;
+  onSetCompleted: (setId: string) => { startRest: boolean };
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -33,9 +55,56 @@ export function ExerciseCard({
   const type = exercise?.type ?? "weight_reps";
   const name = exercise?.name ?? "Unknown exercise";
 
+  const color = ss ? groupColor(ss.letter) : undefined;
+
   return (
-    <section className="mt-4 rounded-2xl border border-border bg-surface p-3" aria-label={name}>
+    <>
+      {ss?.isFirst && (
+        <div className="mt-4 flex items-center justify-between rounded-t-2xl px-3 text-sm font-semibold" style={{ color }}>
+          <span data-testid="superset-header">Superset {ss.letter} · {ss.size} exercises</span>
+          <button
+            type="button"
+            aria-label={`Ungroup superset ${ss.letter}`}
+            onClick={() => void ungroupSuperset(we.id)}
+            className="h-11 px-2 text-muted underline"
+          >
+            Ungroup
+          </button>
+        </div>
+      )}
+    <section
+      className={`border border-border bg-surface p-3 ${
+        !ss ? "mt-4 rounded-2xl" : `${ss.isFirst ? "rounded-t-md" : "mt-1"} ${ss.isLast ? "rounded-b-2xl" : ""} border-l-[6px]`
+      }`}
+      style={ss ? { borderLeftColor: color } : undefined}
+      aria-label={name}
+      data-superset={ss?.label}
+    >
       <div className="flex items-center justify-between">
+        {selecting && (
+          <button
+            type="button"
+            role="checkbox"
+            aria-checked={selected}
+            aria-label={`Select ${name}`}
+            disabled={!!ss}
+            onClick={onToggleSelect}
+            className={`mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border text-xl disabled:opacity-30 ${
+              selected ? "border-accent bg-accent text-accent-fg" : "border-border bg-surface-2"
+            }`}
+          >
+            {selected ? "✓" : ""}
+          </button>
+        )}
+        {ss && (
+          <span
+            data-testid="superset-label"
+            className="mr-2 rounded-md px-2 py-1 text-sm font-bold text-accent-fg"
+            style={{ background: color }}
+          >
+            {ss.label}
+          </span>
+        )}
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">
           <Link href={`/exercise?id=${encodeURIComponent(we.exerciseId)}`} className="text-accent">
             {name}
@@ -63,6 +132,7 @@ export function ExerciseCard({
             type={type}
             previous={previous ?? null}
             restSeconds={restSeconds}
+            onCompleted={onSetCompleted}
           />
         ))}
       </ul>
@@ -78,8 +148,11 @@ export function ExerciseCard({
           title={name}
           onClose={() => setMenu(false)}
           options={[
-            ...(isFirst ? [] : [{ label: "Move up", onClick: () => void moveExercise(we.id, "up") }]),
-            ...(isLast ? [] : [{ label: "Move down", onClick: () => void moveExercise(we.id, "down") }]),
+            ...(isFirst || (ss && ss.isFirst) ? [] : [{ label: "Move up", onClick: () => void moveExercise(we.id, "up") }]),
+            ...(isLast || (ss && ss.isLast) ? [] : [{ label: "Move down", onClick: () => void moveExercise(we.id, "down") }]),
+            ...(ss
+              ? [{ label: `Ungroup superset ${ss.letter}`, onClick: () => void ungroupSuperset(we.id) }]
+              : [{ label: "Make superset...", onClick: onStartSelect }]),
             { label: "Remove exercise", tone: "danger" as const, onClick: () => setConfirm(true) },
           ]}
         />
@@ -103,5 +176,6 @@ export function ExerciseCard({
         />
       )}
     </section>
+    </>
   );
 }

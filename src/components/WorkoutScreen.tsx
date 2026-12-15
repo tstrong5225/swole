@@ -7,11 +7,13 @@ import { flushSaves, installAutosaveFlush, scheduleSave } from "@/lib/autosave";
 import { clearRestEndsAt } from "@/lib/restTimer";
 import type { Exercise, Workout, WorkoutExercise, WorkoutSet } from "@/lib/types";
 import { keepWakeLock } from "@/lib/wakeLock";
-import { formatElapsed } from "@/lib/workoutLogic";
+import { focusSet } from "@/lib/focusSet";
+import { formatElapsed, nextInSuperset, supersetInfo } from "@/lib/workoutLogic";
 import {
   addExerciseToWorkout,
   discardWorkout,
   finishWorkout,
+  makeSuperset,
   renameWorkout,
   setNotes,
 } from "@/lib/workouts";
@@ -75,6 +77,38 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
   const [name, setName] = useState(w.name);
   const [notes, setNotesText] = useState(w.notes);
   const [err, setErr] = useState<string | null>(null);
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const info = supersetInfo(cards.map((c) => ({ id: c.we.id, group: c.we.supersetGroup })));
+
+  function toggleSelect(id: string) {
+    setSelected((cur) => {
+      const n = new Set(cur);
+      if (!n.delete(id)) n.add(id);
+      return n;
+    });
+  }
+  function stopSelecting() {
+    setSelecting(false);
+    setSelected(new Set());
+  }
+  async function group() {
+    const r = await makeSuperset([...selected]);
+    if (r.ok) stopSelecting();
+    else setErr(`Could not make a superset (${r.reason}).`);
+  }
+  /** Superset flow: jump to the next exercise's next open set; rest only after the round. */
+  function onSetCompleted(setId: string): { startRest: boolean } {
+    const owner = cards.find((c) => c.sets.some((s) => s.id === setId));
+    const g = owner?.we.supersetGroup;
+    if (!owner || g === null || g === undefined || !info.has(owner.we.id)) return { startRest: true };
+    const members = cards
+      .filter((c) => c.we.supersetGroup === g)
+      .map((c) => ({ sets: c.sets.map((s) => ({ id: s.id, done: s.completedAt !== null })) }));
+    const r = nextInSuperset(members, setId);
+    if (r?.nextSetId) focusSet(r.nextSetId);
+    return { startRest: r?.startRest ?? true };
+  }
 
   useEffect(() => {
     installAutosaveFlush();
@@ -96,7 +130,7 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
   }
 
   return (
-    <div className="pb-24">
+    <div className={selecting ? "pb-40" : "pb-24"}>
       <div className="flex items-center gap-2">
         <input
           aria-label="Workout name"
@@ -142,6 +176,15 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
           restSeconds={settings.restTimerSeconds}
           isFirst={i === 0}
           isLast={i === cards.length - 1}
+          ss={info.get(c.we.id)}
+          selecting={selecting}
+          selected={selected.has(c.we.id)}
+          onToggleSelect={() => toggleSelect(c.we.id)}
+          onStartSelect={() => {
+            setSelecting(true);
+            setSelected(new Set([c.we.id]));
+          }}
+          onSetCompleted={onSetCompleted}
         />
       ))}
       <button
@@ -151,6 +194,15 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
       >
         Add exercise
       </button>
+      {cards.length >= 2 && !selecting && (
+        <button
+          type="button"
+          onClick={() => setSelecting(true)}
+          className="mt-2 h-12 w-full rounded-xl bg-surface-2 font-semibold"
+        >
+          Superset...
+        </button>
+      )}
       <button
         type="button"
         onClick={() => setDlg("discard")}
@@ -158,6 +210,30 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
       >
         Discard workout
       </button>
+      {selecting && (
+        <div
+          role="region"
+          aria-label="Superset selection"
+          className="fixed inset-x-0 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-[45] border-t border-border bg-surface-2 px-4 py-2"
+        >
+          <p className="text-center text-sm text-muted">
+            {selected.size < 2 ? "Select 2 or more exercises (not already in a superset)" : `${selected.size} selected`}
+          </p>
+          <div className="mx-auto mt-1 flex max-w-2xl gap-2">
+            <button type="button" onClick={stopSelecting} className="h-12 flex-1 rounded-xl border border-border">
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={selected.size < 2}
+              onClick={() => void group()}
+              className="h-12 flex-[2] rounded-xl bg-accent font-semibold text-accent-fg disabled:opacity-40"
+            >
+              Make superset
+            </button>
+          </div>
+        </div>
+      )}
       {picker && (
         <ExercisePicker
           onClose={() => setPicker(false)}

@@ -132,3 +132,139 @@ export function formatPrevious(
   const p = parts[type].filter((x): x is string => x !== null);
   return p.length ? p.join(" x ") : "-";
 }
+
+// ---- supersets -------------------------------------------------------------------
+
+export interface GroupItem {
+  id: string;
+  group: number | null;
+}
+
+/** Letter for the n-th superset (0 -> A, 25 -> Z, 26 -> AA). */
+export function groupLetter(n: number): string {
+  let s = "";
+  let k = n;
+  do {
+    s = String.fromCharCode(65 + (k % 26)) + s;
+    k = Math.floor(k / 26) - 1;
+  } while (k >= 0);
+  return s;
+}
+
+export interface SupersetInfo {
+  /** "A1", "A2", ... */
+  label: string;
+  letter: string;
+  /** 0-based position inside its group. */
+  index: number;
+  size: number;
+  isFirst: boolean;
+  isLast: boolean;
+}
+
+/**
+ * Labels for exercises (in workout order). Groups are lettered by first appearance. A group with
+ * fewer than 2 members is not a superset and gets no label.
+ */
+export function supersetInfo(items: GroupItem[]): Map<string, SupersetInfo> {
+  const sizes = new Map<number, number>();
+  for (const it of items) if (it.group !== null) sizes.set(it.group, (sizes.get(it.group) ?? 0) + 1);
+  const letters = new Map<number, string>();
+  const seen = new Map<number, number>();
+  const out = new Map<string, SupersetInfo>();
+  for (const it of items) {
+    const g = it.group;
+    if (g === null || (sizes.get(g) ?? 0) < 2) continue;
+    if (!letters.has(g)) letters.set(g, groupLetter(letters.size));
+    const index = seen.get(g) ?? 0;
+    seen.set(g, index + 1);
+    const size = sizes.get(g)!;
+    const letter = letters.get(g)!;
+    out.set(it.id, { label: `${letter}${index + 1}`, letter, index, size, isFirst: index === 0, isLast: index === size - 1 });
+  }
+  return out;
+}
+
+/**
+ * New order after making `selected` a superset: members are gathered (in their current relative
+ * order) at the position of the first selected exercise. Callers must only select ungrouped
+ * exercises, so no other group can be split.
+ */
+export function gatherOrder<T extends { id: string }>(items: T[], selected: Set<string>): T[] {
+  const picked = items.filter((x) => selected.has(x.id));
+  const out: T[] = [];
+  let placed = false;
+  for (const it of items) {
+    if (!selected.has(it.id)) out.push(it);
+    else if (!placed) {
+      out.push(...picked);
+      placed = true;
+    }
+  }
+  return out;
+}
+
+/**
+ * Reorder one step. A grouped exercise only swaps inside its own group (so groups stay
+ * contiguous); an ungrouped exercise hops over a whole neighbouring group. Returns null at an edge.
+ */
+export function moveInOrder<T extends GroupItem>(items: T[], id: string, dir: "up" | "down"): T[] | null {
+  const i = items.findIndex((x) => x.id === id);
+  if (i < 0) return null;
+  const me = items[i];
+  const step = dir === "up" ? -1 : 1;
+  const j = i + step;
+  if (j < 0 || j >= items.length) return null;
+  const out = items.slice();
+  if (me.group !== null) {
+    if (items[j].group !== me.group) return null;
+    [out[i], out[j]] = [out[j], out[i]];
+    return out;
+  }
+  const nb = items[j];
+  if (nb.group === null) {
+    [out[i], out[j]] = [out[j], out[i]];
+    return out;
+  }
+  let lo = j;
+  let hi = j;
+  while (lo > 0 && items[lo - 1].group === nb.group) lo--;
+  while (hi < items.length - 1 && items[hi + 1].group === nb.group) hi++;
+  const block = items.slice(lo, hi + 1);
+  if (dir === "up") out.splice(lo, block.length + 1, me, ...block);
+  else out.splice(i, block.length + 1, ...block, me);
+  return out;
+}
+
+export interface SupersetSet {
+  id: string;
+  done: boolean;
+}
+export interface SupersetMember {
+  /** Sets in order. */
+  sets: SupersetSet[];
+}
+
+/**
+ * After completing `setId` (treated as done) inside a superset, find where to go next and whether
+ * the rest timer should start.
+ *
+ * Round-robin: look at the following exercises in the group, wrapping around, and take the first
+ * incomplete set of the first exercise that still has one (exercises with fewer sets drop out).
+ * The round has ended, so rest starts, when the search wraps past the last exercise, or when
+ * nothing is left. Returns null when `setId` isn't in the group.
+ */
+export function nextInSuperset(
+  members: SupersetMember[],
+  setId: string,
+): { nextSetId: string | null; startRest: boolean } | null {
+  const cur = members.findIndex((m) => m.sets.some((s) => s.id === setId));
+  if (cur < 0) return null;
+  const n = members.length;
+  for (let k = 1; k <= n; k++) {
+    const idx = (cur + k) % n;
+    const next = members[idx].sets.find((s) => !s.done && s.id !== setId);
+    if (next) return { nextSetId: next.id, startRest: cur + k >= n };
+  }
+  return { nextSetId: null, startRest: true };
+}
