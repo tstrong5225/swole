@@ -317,7 +317,20 @@ export async function restoreBackup(
       for (const t of BACKUP_TABLES) {
         const table = database.table(t) as Table<Row, string>;
         const existing = await table.bulkGet(rows[t].map((r) => r.id));
-        const wins = rows[t].filter((r, i) => incomingWins(t, existing[i], r));
+        const raw = backup.tables[t] as unknown as Record<string, unknown>[];
+        const wins = rows[t]
+          .map((r, i) => {
+            const ex = existing[i];
+            if (ex && DEFAULTS[t]) {
+              // Fields an older backup never had must not overwrite what this device has.
+              for (const k of Object.keys(DEFAULTS[t]!)) {
+                if (!(k in raw[i]) || raw[i][k] === undefined) (r as Record<string, unknown>)[k] = (ex as Record<string, unknown>)[k];
+              }
+            }
+            return { r, ex };
+          })
+          .filter(({ r, ex }) => incomingWins(t, ex, r))
+          .map(({ r }) => r);
         await table.bulkPut(wins);
         applied[t] = wins.length;
       }

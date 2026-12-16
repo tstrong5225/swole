@@ -128,6 +128,20 @@ describe("merge", () => {
     expect((await db.workout.get("w1"))?.deletedAt).toBe(2_000_000_000_000);
   });
 
+  it("merging an old backup row keeps local fields the backup lacks", async () => {
+    await fixture();
+    const backup = JSON.parse(JSON.stringify(await exportBackup(db))) as Backup;
+    const id = backup.tables.exercise[0].id;
+    await db.exercise.update(id, { trackRir: true, formVideoUrl: "https://example.com/v", updatedAt: 1 });
+    const row = backup.tables.exercise.find((e) => e.id === id) as Record<string, unknown>;
+    delete row.trackRir; delete row.formVideoUrl; delete row.formImageUrl;
+    row.updatedAt = 9_000_000_000_000;
+    expect((await restoreBackup(backup, { mode: "merge", database: db, loadSeed })).ok).toBe(true);
+    const got = await db.exercise.get(id);
+    expect(got?.trackRir).toBe(true);
+    expect(got?.formVideoUrl).toBe("https://example.com/v");
+  });
+
   it("modified seed row in backup beats untouched local seed row", async () => {
     await fixture();
     const backup = await exportBackup(db);

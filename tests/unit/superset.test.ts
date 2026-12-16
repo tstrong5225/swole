@@ -35,6 +35,17 @@ const order = async (wid: string) =>
     .sort((a, b) => a.order - b.order)
     .map((x) => `${x.exerciseId}:${x.supersetGroup ?? "-"}`);
 
+/** Group ids are random; relabel by first appearance. */
+const norm = (rows: string[]) => {
+  const m = new Map<string, string>();
+  return rows.map((r) => {
+    const [e, g] = r.split(":");
+    if (g === "-") return r;
+    if (!m.has(g)) m.set(g, `G${m.size + 1}`);
+    return `${e}:${m.get(g)}`;
+  });
+};
+
 describe("superset pure logic", () => {
   it("letters", () => {
     expect([0, 1, 25, 26].map(groupLetter)).toEqual(["A", "B", "Z", "AA"]);
@@ -88,9 +99,9 @@ describe("superset db ops", () => {
   it("makes a superset, gathers and renumbers", async () => {
     const { w, ids } = await setup(4);
     expect((await W.makeSuperset([ids[0], ids[2]], db)).ok).toBe(true);
-    expect(await order(w.id)).toEqual(["e0:1", "e2:1", "e1:-", "e3:-"]);
+    expect(norm(await order(w.id))).toEqual(["e0:G1", "e2:G1", "e1:-", "e3:-"]);
     expect((await W.makeSuperset([ids[1], ids[3]], db)).ok).toBe(true);
-    expect(await order(w.id)).toEqual(["e0:1", "e2:1", "e1:2", "e3:2"]);
+    expect(norm(await order(w.id))).toEqual(["e0:G1", "e2:G1", "e1:G2", "e3:G2"]);
   });
   it("rejects <2, grouped members", async () => {
     const { ids } = await setup(3);
@@ -111,7 +122,7 @@ describe("superset db ops", () => {
     const { w, ids } = await setup(3);
     await W.makeSuperset([ids[1], ids[2]], db);
     expect((await W.moveExercise(ids[0], "down", db)).ok).toBe(true);
-    expect(await order(w.id)).toEqual(["e1:1", "e2:1", "e0:-"]);
+    expect(norm(await order(w.id))).toEqual(["e1:G1", "e2:G1", "e0:-"]);
     expect((await W.moveExercise(ids[1], "up", db)).ok).toBe(false);
   });
 });

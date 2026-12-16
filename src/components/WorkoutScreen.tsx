@@ -79,6 +79,9 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
   const [err, setErr] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Drop selections whose exercise was removed/grouped, or superset creation would fail.
+  const liveIds = new Set(cards.map((c) => c.we.id));
+  const liveSelected = [...selected].filter((id) => liveIds.has(id));
   const info = supersetInfo(cards.map((c) => ({ id: c.we.id, group: c.we.supersetGroup })));
 
   function toggleSelect(id: string) {
@@ -93,7 +96,7 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
     setSelected(new Set());
   }
   async function group() {
-    const r = await makeSuperset([...selected]);
+    const r = await makeSuperset(liveSelected);
     if (r.ok) stopSelecting();
     else setErr(`Could not make a superset (${r.reason}).`);
   }
@@ -217,7 +220,7 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
           className="fixed inset-x-0 bottom-[calc(var(--tabbar-h)+env(safe-area-inset-bottom))] z-[45] border-t border-border bg-surface-2 px-4 py-2"
         >
           <p className="text-center text-sm text-muted">
-            {selected.size < 2 ? "Select 2 or more exercises (not already in a superset)" : `${selected.size} selected`}
+            {liveSelected.length < 2 ? "Select 2 or more exercises (not already in a superset)" : `${liveSelected.length} selected`}
           </p>
           <div className="mx-auto mt-1 flex max-w-2xl gap-2">
             <button type="button" onClick={stopSelecting} className="h-12 flex-1 rounded-xl border border-border">
@@ -225,7 +228,7 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
             </button>
             <button
               type="button"
-              disabled={selected.size < 2}
+              disabled={liveSelected.length < 2}
               onClick={() => void group()}
               className="h-12 flex-[2] rounded-xl bg-accent font-semibold text-accent-fg disabled:opacity-40"
             >

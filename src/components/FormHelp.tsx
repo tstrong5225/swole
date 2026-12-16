@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { formUrlFor } from "@/lib/exercises";
+import { formUrlFor, parseHttpUrl } from "@/lib/exercises";
 
 type FormFields = { name: string; formVideoUrl?: string | null; formImageUrl?: string | null };
 
@@ -22,7 +22,7 @@ export function FormButton({ exercise }: { exercise: FormFields }) {
 
 /** Thumbnail of the user's saved image URL; hidden if it fails to load. */
 export function FormThumb({ exercise }: { exercise: FormFields }) {
-  const url = exercise.formImageUrl;
+  const url = exercise.formImageUrl ? parseHttpUrl(exercise.formImageUrl) : null;
   const [failed, setFailed] = useState<string | null>(null);
   if (!url || failed === url) return null;
   return (

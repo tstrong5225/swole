@@ -316,7 +316,12 @@ export async function makeSuperset(
     const w = await d.workout.get(wid);
     if (!w || !isActive(w)) return fail("not_active");
     const all = await liveExercises(wid, d);
-    const group = all.reduce((m, x) => Math.max(m, x.supersetGroup ?? 0), 0) + 1;
+    // Random id: two devices creating groups offline must not collide when backups merge.
+    const used = new Set(all.map((x) => x.supersetGroup));
+    let group = 0;
+    do {
+      group = 1 + Math.floor(Math.random() * 0x7ffffffe);
+    } while (used.has(group));
     const ordered = gatherOrder(all, new Set(ids));
     const sel = new Set(ids);
     for (let k = 0; k < ordered.length; k++) {

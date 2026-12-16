@@ -67,9 +67,11 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .just-done .check-path,
   .just-done .check-box,
-  .just-done.set-done-row,
-  .card-pulse {
+  .just-done.set-done-row {
     animation: none;
   }
+  .card-pulse { display: none; }
   .set-done-row, .check-box { transition: none !important; }
 }
+
+[data-next="true"] { outline: 2px solid var(--accent, #3b82f6); outline-offset: -2px; border-radius: 0.5rem; }

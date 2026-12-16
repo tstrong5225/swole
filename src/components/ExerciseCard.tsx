@@ -119,27 +119,12 @@ export function ExerciseCard({
             {selected ? "✓" : ""}
           </button>
         )}
-        {ss && (
-          <span
-            data-testid="superset-label"
-            className="mr-2 rounded-md px-2 py-1 text-sm font-bold text-accent-fg"
-            style={{ background: color }}
-          >
-            {ss.label}
-          </span>
-        )}
         {exercise && <FormThumb exercise={exercise} />}
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">
           <Link href={`/exercise?id=${encodeURIComponent(we.exerciseId)}`} className="text-accent">
             {name}
           </Link>
         </h2>
-        {allDone && (
-          <span data-testid="exercise-done" className="mr-2 rounded-full bg-[var(--done-bg)] px-2 py-1 text-xs font-semibold text-[var(--done)]">
-            ✓ Done
-          </span>
-        )}
-        {exercise && <FormButton exercise={exercise} />}
         <button
           type="button"
           aria-label={`${name} options`}
@@ -149,6 +134,25 @@ export function ExerciseCard({
           ⋯
         </button>
       </div>
+      {(ss || allDone || exercise) && (
+        <div className="flex flex-wrap items-center gap-2">
+        {ss && (
+          <span
+            data-testid="superset-label"
+            className="rounded-md px-2 py-1 text-sm font-bold text-accent-fg"
+            style={{ background: color }}
+          >
+            {ss.label}
+          </span>
+        )}
+        {allDone && (
+          <span data-testid="exercise-done" className="rounded-full bg-[var(--done-bg)] px-2 py-1 text-xs font-semibold text-[var(--done)]">
+            ✓ Done
+          </span>
+        )}
+        {exercise && <FormButton exercise={exercise} />}
+        </div>
+      )}
       <div className="mt-1 grid grid-cols-[2.75rem_minmax(3.25rem,1fr)_auto] gap-1">
         <span className={headCls}>Set</span>
         <span className={headCls}>Previous</span>

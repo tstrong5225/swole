@@ -31,7 +31,9 @@ test("superset: group, round-robin focus, rest after round, ungroup", async ({ p
   await b.getByLabel("Set 1 reps").fill("10");
 
   await a.getByLabel("Set 1 done").click();
-  await expect(b.getByLabel("Set 1 weight")).toBeFocused();
+  // Next set is highlighted and scrolled to, but no input takes focus (no soft keyboard).
+  await expect(b.locator("[data-set-id][data-next=true]")).toHaveCount(1);
+  await expect(page.locator("input:focus")).toHaveCount(0);
   await expect(page.getByTestId("rest-timer")).toBeHidden();
   await b.getByLabel("Set 1 done").click();
   await expect(page.getByTestId("rest-timer")).toBeVisible();
