@@ -23,6 +23,7 @@ test("RIR: toggle per exercise, chips, saved to history", async ({ page }) => {
   await page.reload();
   await expect(page.getByRole("button", { name: "Set 1 RIR 2", exact: true })).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Finish" }).click();
+  await expect(page.getByRole("button", { name: "Start workout" })).toBeVisible();
 
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "History" }).click();
   await page.getByRole("link", { name: /Workout/ }).first().click();

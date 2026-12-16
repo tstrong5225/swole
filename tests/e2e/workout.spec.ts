@@ -96,7 +96,7 @@ test("log a workout, history, discard", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Copy previous set" })).toHaveText("135 x 8");
 
   // exercise detail history
-  await page.getByRole("link", { name: EX }).click();
+  await page.getByRole("link", { name: EX, exact: true }).click();
   await expect(page.getByRole("heading", { name: EX, level: 1 })).toBeVisible();
   const session = page.getByTestId("history-session");
   await expect(session).toHaveCount(1);

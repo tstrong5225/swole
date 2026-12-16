@@ -53,7 +53,7 @@ test("export JSON + CSV, restore into a clean profile", async ({ page, browser, 
   const lines = csv.trimEnd().split("\r\n");
   expect(lines[0]).toBe(HEADER);
   expect(lines).toHaveLength(2);
-  expect(lines[1]).toMatch(new RegExp(`^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2},Backup day,\\d+m,${EX},1,135,8,0,0,,,$`));
+  expect(lines[1]).toMatch(new RegExp(`^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2},Backup day,\\d+m,${EX},1,135,8,0,0,,,,$`));
 
   // nudge gone after backup
   await page.goto("/");
