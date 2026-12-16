@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { cancelSave, flushSaves, scheduleSave } from "@/lib/autosave";
 import { start as startRest, setRestEndsAt } from "@/lib/restTimer";
 import type { ExerciseType, SetType, WorkoutSet } from "@/lib/types";
@@ -52,6 +52,9 @@ export function SetRow({
   const prevText = formatPrevious(previous, type, set.weightUnit);
 
   const busy = useRef(false);
+  const [justDone, setJustDone] = useState(false);
+  const justTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (justTimer.current && clearTimeout(justTimer.current)), []);
   const [pending, setPending] = useState(false);
   const [fieldErr, setFieldErr] = useState<Partial<Record<Field, boolean>>>({});
   const key = (f: Field) => `set:${set.id}:${f}`;
@@ -120,6 +123,9 @@ export function SetRow({
         return;
       }
       setError(null);
+      setJustDone(true);
+      if (justTimer.current) clearTimeout(justTimer.current);
+      justTimer.current = setTimeout(() => setJustDone(false), 900);
       const { startRest: rest } = onCompleted?.(set.id) ?? { startRest: true };
       if (rest && restSeconds > 0) await setRestEndsAt(startRest(Date.now(), restSeconds));
     } finally {
@@ -138,7 +144,10 @@ export function SetRow({
 
   return (
     <li
-      className={`rounded-lg focus-within:ring-2 focus-within:ring-accent/60 ${set.setType === "warmup" ? "opacity-70" : ""}`}
+      className={`rounded-lg transition-colors focus-within:ring-2 focus-within:ring-accent/60 ${
+        set.setType === "warmup" ? "opacity-70" : ""
+      } ${done ? "set-done-row bg-[var(--done-bg)]" : ""} ${justDone ? "just-done" : ""}`}
+      data-done={done}
       data-testid="set-row"
       data-set-id={set.id}
     >
@@ -190,14 +199,30 @@ export function SetRow({
             </div>
           );
         })}
-        <input
-          type="checkbox"
-          aria-label={`Set ${label} done`}
-          checked={done}
-          disabled={pending}
-          onChange={(e) => void toggleDone(e.target.checked)}
-          className="h-11 w-11 accent-[var(--accent)]"
-        />
+        <span className="relative block h-11 w-11">
+          <input
+            type="checkbox"
+            aria-label={`Set ${label} done`}
+            checked={done}
+            disabled={pending}
+            onChange={(e) => void toggleDone(e.target.checked)}
+            className="check-box h-11 w-11 cursor-pointer appearance-none rounded-lg border-2 border-border bg-surface-2 transition-colors checked:border-[var(--done)] checked:bg-[var(--done)]"
+          />
+          {done && (
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="pointer-events-none absolute inset-0 m-auto h-7 w-7"
+              fill="none"
+              stroke="#0a0a0a"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path className="check-path" d="M5 12.5l4.5 4.5L19 7.5" />
+            </svg>
+          )}
+        </span>
         <button
           type="button"
           aria-label={`Remove set ${label}`}

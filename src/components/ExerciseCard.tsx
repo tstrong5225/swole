@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Exercise, WorkoutExercise, WorkoutSet } from "@/lib/types";
 import { setLabels, type SupersetInfo } from "@/lib/workoutLogic";
+import { haptic, HAPTIC_EXERCISE_DONE, HAPTIC_SET_DONE } from "@/lib/haptics";
 import { setExerciseTrackRir } from "@/lib/exerciseOps";
 import {
   addSet,
@@ -57,6 +58,17 @@ export function ExerciseCard({
   const type = exercise?.type ?? "weight_reps";
   const name = exercise?.name ?? "Unknown exercise";
 
+  const [pulse, setPulse] = useState(0);
+  const allDone = sets.length > 0 && sets.every((s) => s.completedAt !== null);
+
+  /** Haptic + exercise-complete pulse, then the superset/rest logic from the workout screen. */
+  function completed(setId: string): { startRest: boolean } {
+    const finishing = sets.every((s) => s.id === setId || s.completedAt !== null);
+    if (finishing) setPulse((n) => n + 1);
+    haptic(finishing ? HAPTIC_EXERCISE_DONE : HAPTIC_SET_DONE);
+    return onSetCompleted(setId);
+  }
+
   const color = ss ? groupColor(ss.letter) : undefined;
 
   return (
@@ -75,13 +87,22 @@ export function ExerciseCard({
         </div>
       )}
     <section
-      className={`border border-border bg-surface p-3 ${
+      className={`relative border bg-surface p-3 ${allDone ? "border-[var(--done)]/50" : "border-border"} ${
         !ss ? "mt-4 rounded-2xl" : `${ss.isFirst ? "rounded-t-md" : "mt-1"} ${ss.isLast ? "rounded-b-2xl" : ""} border-l-[6px]`
       }`}
       style={ss ? { borderLeftColor: color } : undefined}
       aria-label={name}
+      data-complete={allDone}
       data-superset={ss?.label}
     >
+      {pulse > 0 && (
+        <span
+          key={pulse}
+          aria-hidden="true"
+          data-testid="exercise-complete-pulse"
+          className="card-pulse pointer-events-none absolute inset-0 rounded-[inherit] border-2 border-[var(--done)]"
+        />
+      )}
       <div className="flex items-center justify-between">
         {selecting && (
           <button
@@ -113,6 +134,11 @@ export function ExerciseCard({
             {name}
           </Link>
         </h2>
+        {allDone && (
+          <span data-testid="exercise-done" className="mr-2 rounded-full bg-[var(--done-bg)] px-2 py-1 text-xs font-semibold text-[var(--done)]">
+            ✓ Done
+          </span>
+        )}
         {exercise && <FormButton exercise={exercise} />}
         <button
           type="button"
@@ -136,7 +162,7 @@ export function ExerciseCard({
             type={type}
             previous={previous ?? null}
             restSeconds={restSeconds}
-            onCompleted={onSetCompleted}
+            onCompleted={completed}
             trackRir={exercise?.trackRir ?? false}
           />
         ))}

@@ -34,3 +34,42 @@ body {
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
 }
+
+/* ---- set completion feedback ---- */
+:root {
+  --done: #22c55e;
+  --done-bg: rgba(34, 197, 94, 0.14);
+}
+
+@keyframes check-draw {
+  from { stroke-dashoffset: 24; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes check-pop {
+  0% { transform: scale(0.8); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+@keyframes row-flash {
+  0% { background-color: rgba(34, 197, 94, 0.45); }
+  100% { background-color: var(--done-bg); }
+}
+@keyframes card-pulse {
+  0% { opacity: 0.9; box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); }
+  100% { opacity: 0; box-shadow: 0 0 0 10px rgba(34, 197, 94, 0); }
+}
+.check-path { stroke-dasharray: 24; stroke-dashoffset: 0; }
+.just-done .check-path { animation: check-draw 280ms ease-out both; }
+.just-done .check-box { animation: check-pop 320ms ease-out both; }
+.just-done.set-done-row { animation: row-flash 700ms ease-out both; }
+.card-pulse { animation: card-pulse 800ms ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .just-done .check-path,
+  .just-done .check-box,
+  .just-done.set-done-row,
+  .card-pulse {
+    animation: none;
+  }
+  .set-done-row, .check-box { transition: none !important; }
+}
