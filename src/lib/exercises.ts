@@ -55,3 +55,27 @@ export function validateName(
     return "An exercise with this name already exists.";
   return null;
 }
+
+// ---- form help ---------------------------------------------------------------------
+
+/** Always-valid default: a YouTube search for the exercise's form. */
+export function formSearchUrl(name: string): string {
+  return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${name} proper form`)}`;
+}
+
+/** Normalised http(s) URL, or null if blank/invalid (rejects javascript:, data:, etc.). */
+export function parseHttpUrl(input: string): string | null {
+  const t = input.trim();
+  if (!t) return null;
+  try {
+    const u = new URL(t);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where the Form button goes: the saved video if valid, else the YouTube search. */
+export function formUrlFor(e: { name: string; formVideoUrl?: string | null }): string {
+  return (e.formVideoUrl && parseHttpUrl(e.formVideoUrl)) || formSearchUrl(e.name);
+}

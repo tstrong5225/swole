@@ -35,6 +35,10 @@ export interface Exercise extends SyncFields {
   archived: boolean;
   /** True once the user edits/archives/deletes the row; seeding never overwrites these. */
   userModified: boolean;
+  /** User-saved form video (http/https). When null the Form button searches YouTube. */
+  formVideoUrl: string | null;
+  /** User-saved image URL shown as a thumbnail. */
+  formImageUrl: string | null;
 }
 
 export interface Equipment extends SyncFields {

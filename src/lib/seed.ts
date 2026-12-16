@@ -131,6 +131,8 @@ export async function applySeedRows(database: SwoleDB, data: SeedData): Promise<
         ...e,
         seedId: e.id.replace(/^seed:/, ""),
         archived: false,
+        formVideoUrl: null,
+        formImageUrl: null,
         createdAt: t,
         updatedAt: t,
       })),

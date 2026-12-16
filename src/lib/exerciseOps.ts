@@ -1,5 +1,5 @@
 import { db, newRow, type SwoleDB } from "./db";
-import { normalizeName, validateName } from "./exercises";
+import { normalizeName, parseHttpUrl, validateName } from "./exercises";
 import type { Equipment, Exercise, ExerciseType } from "./types";
 
 /** A user-facing failure (duplicate name, stale/ineligible row). */
@@ -32,6 +32,8 @@ export async function createCustomExercise(f: ExerciseFields, database: SwoleDB 
       seedId: null,
       archived: false,
       userModified: true,
+      formVideoUrl: null,
+      formImageUrl: null,
     });
     await database.exercise.add(row);
     return row;
@@ -87,5 +89,24 @@ export async function addCustomEquipment(name: string, database: SwoleDB = db): 
     });
     await database.equipment.add(row);
     return row as Equipment;
+  });
+}
+
+export interface FormSettings {
+  /** Blank clears. Throws LibraryError on a non-http(s) URL. */
+  videoUrl: string;
+  imageUrl: string;
+}
+
+/** Save form video/image links. Works for built-in and custom exercises (marks the row user-owned). */
+export async function setExerciseFormSettings(id: string, f: FormSettings, database: SwoleDB = db): Promise<void> {
+  const video = parseHttpUrl(f.videoUrl);
+  const image = parseHttpUrl(f.imageUrl);
+  if (f.videoUrl.trim() && !video) throw new LibraryError("Video link must start with http:// or https://");
+  if (f.imageUrl.trim() && !image) throw new LibraryError("Image link must start with http:// or https://");
+  await database.transaction("rw", database.exercise, async () => {
+    const cur = await database.exercise.get(id);
+    if (!cur || cur.deletedAt !== null) throw new LibraryError("Exercise not found.");
+    await database.exercise.update(id, { formVideoUrl: video, formImageUrl: image, userModified: true, updatedAt: Date.now() });
   });
 }

@@ -41,7 +41,7 @@ async function fixture() {
   const custom = newRow<Omit<Exercise, "id" | "userId" | "createdAt" | "updatedAt" | "deletedAt">>({
     name: "Zercher, \"Special\"", type: "weight_reps", category: "strength", level: null, force: null, mechanic: null,
     equipmentId: null, primaryMuscleIds: ["seed:m1"], secondaryMuscleIds: [], instructions: [], source: "custom",
-    seedId: null, archived: false, userModified: true,
+    seedId: null, archived: false, userModified: true, formVideoUrl: null, formImageUrl: null,
   }, T);
   await db.exercise.add(custom as Exercise);
   await db.exercise.update("seed:bench", { archived: true, userModified: true, updatedAt: T + 5 });

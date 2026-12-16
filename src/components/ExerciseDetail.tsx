@@ -8,6 +8,7 @@ import { db } from "@/lib/db";
 import { LibraryError, setExerciseArchived } from "@/lib/exerciseOps";
 import { TYPE_LABELS } from "@/lib/exercises";
 import { useSeeded } from "@/lib/useSeeded";
+import { ExerciseFormSettings } from "./ExerciseFormSettings";
 import { ExerciseHistory } from "./ExerciseHistory";
 import { SeedError } from "./SeedError";
 
@@ -92,6 +93,7 @@ export function ExerciseDetail() {
           </ol>
         </details>
       )}
+      <ExerciseFormSettings key={ex.id} exercise={ex} />
       <ExerciseHistory exerciseId={ex.id} type={ex.type} />
     </article>
   );

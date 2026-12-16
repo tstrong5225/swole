@@ -13,6 +13,7 @@ import {
   ungroupSuperset,
 } from "@/lib/workouts";
 import { ActionSheet, ConfirmDialog } from "./Dialog";
+import { FormButton, FormThumb } from "./FormHelp";
 import { SetRow } from "./SetRow";
 
 const headCls = "text-center text-xs uppercase text-muted";
@@ -105,11 +106,13 @@ export function ExerciseCard({
             {ss.label}
           </span>
         )}
+        {exercise && <FormThumb exercise={exercise} />}
         <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">
           <Link href={`/exercise?id=${encodeURIComponent(we.exerciseId)}`} className="text-accent">
             {name}
           </Link>
         </h2>
+        {exercise && <FormButton exercise={exercise} />}
         <button
           type="button"
           aria-label={`${name} options`}

@@ -65,6 +65,15 @@ export class SwoleDB extends Dexie {
           });
         }
       });
+    // v4: per-exercise form help links (null = use the default YouTube search).
+    this.version(4)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx.table("exercise").toCollection().modify((r: Record<string, unknown>) => {
+          r.formVideoUrl ??= null;
+          r.formImageUrl ??= null;
+        });
+      });
   }
 }
 

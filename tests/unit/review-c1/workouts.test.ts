@@ -12,7 +12,7 @@ async function setup(type: ExerciseType = "weight_reps") {
   const exercise = newRow({
     name: "Test exercise", type, category: "", level: null, force: null, mechanic: null,
     equipmentId: null, primaryMuscleIds: [], secondaryMuscleIds: [], instructions: [],
-    source: "custom" as const, seedId: null, archived: false, userModified: true,
+    source: "custom" as const, seedId: null, archived: false, userModified: true, formVideoUrl: null, formImageUrl: null,
   });
   await db.exercise.add(exercise);
   const workout = await workouts.startWorkout(db, 1000);

@@ -72,6 +72,8 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     seedId: (v) => v === null || str(v),
     archived: bool,
     userModified: bool,
+    formVideoUrl: (v) => v === null || str(v),
+    formImageUrl: (v) => v === null || str(v),
   },
   equipment: { ...SYNC, ...named },
   muscle: { ...SYNC, ...named },
@@ -113,6 +115,11 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     summary: str,
   },
   settings: { ...SYNC, weightUnit: oneOf("lbs", "kg"), restTimerSeconds: num, theme: oneOf("dark") },
+};
+
+/** Fields added after backup version 1 shipped: old backups lack them and get these defaults. */
+const DEFAULTS: Partial<Record<BackupTable, Record<string, unknown>>> = {
+  exercise: { formVideoUrl: null, formImageUrl: null },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -175,6 +182,7 @@ export function validateBackup(obj: unknown, currentSchemaVersion: number = db.v
     rows.forEach((row, i) => {
       if (!isObj(row)) return err(`${t}[${i}] is not an object.`);
       for (const [k, check] of Object.entries(spec)) {
+        if (!(k in row) && DEFAULTS[t] && k in DEFAULTS[t]!) continue;
         if (!(k in row) || !check(row[k])) err(`${t}[${i}].${k} is missing or invalid.`);
       }
       if (typeof row.id === "string") {
@@ -200,7 +208,7 @@ const ONE_ACTIVE_MSG = "The backup would leave more than one workout in progress
 
 function pick(table: BackupTable, row: Record<string, unknown>): Row {
   const out: Record<string, unknown> = {};
-  for (const k of Object.keys(SPECS[table])) out[k] = row[k];
+  for (const k of Object.keys(SPECS[table])) out[k] = row[k] === undefined ? DEFAULTS[table]?.[k] : row[k];
   return out as Row;
 }
 
