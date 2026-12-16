@@ -33,7 +33,7 @@ beforeEach(async () => {
 const set = (o: Partial<WorkoutSet>): WorkoutSet =>
   newRow({
     workoutExerciseId: "we1", order: 0, setType: "normal" as const, weight: 100, weightUnit: "lbs" as const, reps: 5,
-    seconds: null, distance: null, distanceUnit: null, rpe: null, completedAt: 5, note: "", ...o,
+    seconds: null, distance: null, distanceUnit: null, rpe: null, rir: null, completedAt: 5, note: "", ...o,
   });
 
 async function fixture() {
@@ -41,7 +41,7 @@ async function fixture() {
   const custom = newRow<Omit<Exercise, "id" | "userId" | "createdAt" | "updatedAt" | "deletedAt">>({
     name: "Zercher, \"Special\"", type: "weight_reps", category: "strength", level: null, force: null, mechanic: null,
     equipmentId: null, primaryMuscleIds: ["seed:m1"], secondaryMuscleIds: [], instructions: [], source: "custom",
-    seedId: null, archived: false, userModified: true, formVideoUrl: null, formImageUrl: null,
+    seedId: null, archived: false, userModified: true, formVideoUrl: null, formImageUrl: null, trackRir: false,
   }, T);
   await db.exercise.add(custom as Exercise);
   await db.exercise.update("seed:bench", { archived: true, userModified: true, updatedAt: T + 5 });
@@ -58,7 +58,7 @@ async function fixture() {
   ]);
   await db.workoutSet.bulkAdd([
     set({ id: "s1", setType: "warmup", weight: 45, reps: 10, order: 0 }),
-    set({ id: "s2", order: 1, weight: 135, reps: 8, rpe: 8.5 }),
+    set({ id: "s2", order: 1, weight: 135, reps: 8, rpe: 8.5, rir: 2 }),
     set({ id: "s3", order: 2, setType: "drop", note: "=cmd, \"q\"\nline2", weight: 100.5 }),
     set({ id: "s4", order: 3, setType: "failure", completedAt: null }),
     set({ id: "s5", order: 4, deletedAt: T + 10 }),
@@ -290,11 +290,11 @@ describe("CSV", () => {
     const T = d(1_700_000_000_000);
     expect(csv).toBe(
       [
-        "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE",
-        `${T},Push,1h 5m,"Zercher, ""Special""",1,45,10,0,0,,n,`,
-        `${T},Push,1h 5m,"Zercher, ""Special""",2,135,8,0,0,,n,8.5`,
-        `${T},Push,1h 5m,"Zercher, ""Special""",3,100.5,5,0,0,"'=cmd, ""q""\nline2",n,`,
-        `${T},Push,1h 5m,Bench,1,60,0,1.5,30,,n,`,
+        "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE,RIR",
+        `${T},Push,1h 5m,"Zercher, ""Special""",1,45,10,0,0,,n,,`,
+        `${T},Push,1h 5m,"Zercher, ""Special""",2,135,8,0,0,,n,8.5,2`,
+        `${T},Push,1h 5m,"Zercher, ""Special""",3,100.5,5,0,0,"'=cmd, ""q""\nline2",n,,`,
+        `${T},Push,1h 5m,Bench,1,60,0,1.5,30,,n,,`,
         "",
       ].join("\r\n"),
     );

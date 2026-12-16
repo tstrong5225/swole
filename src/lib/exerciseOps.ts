@@ -34,6 +34,7 @@ export async function createCustomExercise(f: ExerciseFields, database: SwoleDB 
       userModified: true,
       formVideoUrl: null,
       formImageUrl: null,
+      trackRir: false,
     });
     await database.exercise.add(row);
     return row;
@@ -108,5 +109,14 @@ export async function setExerciseFormSettings(id: string, f: FormSettings, datab
     const cur = await database.exercise.get(id);
     if (!cur || cur.deletedAt !== null) throw new LibraryError("Exercise not found.");
     await database.exercise.update(id, { formVideoUrl: video, formImageUrl: image, userModified: true, updatedAt: Date.now() });
+  });
+}
+
+/** Turn RIR tracking on/off for any exercise (marks a built-in row user-owned so it persists). */
+export async function setExerciseTrackRir(id: string, on: boolean, database: SwoleDB = db): Promise<void> {
+  await database.transaction("rw", database.exercise, async () => {
+    const cur = await database.exercise.get(id);
+    if (!cur || cur.deletedAt !== null) throw new LibraryError("Exercise not found.");
+    await database.exercise.update(id, { trackRir: on, userModified: true, updatedAt: Date.now() });
   });
 }

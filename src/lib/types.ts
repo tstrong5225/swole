@@ -39,6 +39,8 @@ export interface Exercise extends SyncFields {
   formVideoUrl: string | null;
   /** User-saved image URL shown as a thumbnail. */
   formImageUrl: string | null;
+  /** Show the RIR (reps in reserve) input on this exercise's sets. Off by default. */
+  trackRir: boolean;
 }
 
 export interface Equipment extends SyncFields {
@@ -85,6 +87,8 @@ export interface WorkoutSet extends SyncFields {
   distance: number | null;
   distanceUnit: DistanceUnit | null;
   rpe: number | null;
+  /** Reps in reserve, integer 0-5 (5 means "5 or more"); null = not recorded. */
+  rir: number | null;
   completedAt: number | null;
   note: string;
 }

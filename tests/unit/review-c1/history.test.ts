@@ -8,7 +8,7 @@ import { kgToLbs } from "@/lib/units";
 function set(weight: number, reps: number, overrides: Partial<WorkoutSet> = {}): WorkoutSet {
   return newRow({
     workoutExerciseId: "entry", order: 0, setType: "normal", weight, weightUnit: "kg",
-    reps, seconds: null, distance: null, distanceUnit: null, rpe: null,
+    reps, seconds: null, distance: null, distanceUnit: null, rpe: null, rir: null,
     completedAt: 1000, note: "", ...overrides,
   });
 }

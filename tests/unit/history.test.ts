@@ -12,7 +12,7 @@ beforeEach(() => {
 const mk = (weight: number | null, reps: number | null, o: Partial<WorkoutSet> = {}): WorkoutSet =>
   newRow({
     workoutExerciseId: "x", order: 0, setType: "normal", weight, weightUnit: "lbs" as WeightUnit, reps,
-    seconds: null, distance: null, distanceUnit: null, rpe: null, completedAt: 1, note: "", ...o,
+    seconds: null, distance: null, distanceUnit: null, rpe: null, rir: null, completedAt: 1, note: "", ...o,
   });
 
 async function workout(id: string, startedAt: number, ended: boolean, sets: WorkoutSet[], order = 0) {

@@ -16,7 +16,7 @@ describe("summaries", () => {
     await db.exercise.add({
       id: "ex1", userId: "local", createdAt: now, updatedAt: now, deletedAt: null, name: "Bench", type: "weight_reps",
       category: "strength", level: null, force: null, mechanic: null, equipmentId: null, primaryMuscleIds: [],
-      secondaryMuscleIds: [], instructions: [], source: "custom", seedId: null, archived: false, userModified: true, formVideoUrl: null, formImageUrl: null,
+      secondaryMuscleIds: [], instructions: [], source: "custom", seedId: null, archived: false, userModified: true, formVideoUrl: null, formImageUrl: null, trackRir: false,
     });
   });
 

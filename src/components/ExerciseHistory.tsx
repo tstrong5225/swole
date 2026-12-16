@@ -7,7 +7,7 @@ import { e1rm } from "@/lib/e1rm";
 import { getExerciseHistory, sessionNearDate } from "@/lib/history";
 import { roundTo } from "@/lib/units";
 import type { ExerciseType } from "@/lib/types";
-import { formatPrevious, SET_TYPE_LETTER } from "@/lib/workoutLogic";
+import { formatPrevious, formatRir, SET_TYPE_LETTER } from "@/lib/workoutLogic";
 import { useSettings } from "@/lib/useSettings";
 
 export function ExerciseHistory({ exerciseId, type }: { exerciseId: string; type: ExerciseType }) {
@@ -72,6 +72,7 @@ export function ExerciseHistory({ exerciseId, type }: { exerciseId: string; type
                       >
                         <span className="w-5 font-bold">{SET_TYPE_LETTER[set.setType] || "•"}</span>
                         <span className="tabular-nums">{formatPrevious(set, type, weightUnit)}</span>
+                        {set.rir !== null && <span className="text-xs text-muted">{formatRir(set.rir)}</span>}
                         {best && est !== null && (
                           <span className="ml-auto text-xs">est. 1RM {roundTo(est, 1)} {set.weightUnit}</span>
                         )}

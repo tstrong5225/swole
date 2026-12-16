@@ -27,6 +27,7 @@ export function SetRow({
   previous,
   restSeconds,
   onCompleted,
+  trackRir = false,
 }: {
   set: WorkoutSet;
   label: string;
@@ -35,6 +36,8 @@ export function SetRow({
   restSeconds: number;
   /** Called after a set is completed; tells whether the rest timer should start (supersets defer it). */
   onCompleted?: (setId: string) => { startRest: boolean };
+  /** Show the RIR chips for this set. */
+  trackRir?: boolean;
 }) {
   const fields = fieldsFor(type);
   const [text, setText] = useState<Record<Field, string>>({
@@ -204,6 +207,25 @@ export function SetRow({
           ×
         </button>
       </div>
+      {trackRir && (
+        <div role="group" aria-label={`Set ${label} RIR`} className="flex items-center gap-1 pb-1 pl-1">
+          <span className="w-9 shrink-0 text-xs uppercase text-muted">RIR</span>
+          {[0, 1, 2, 3, 4, 5].map((n) => (
+            <button
+              key={n}
+              type="button"
+              aria-label={`Set ${label} RIR ${n === 5 ? "5 or more" : n}`}
+              aria-pressed={set.rir === n}
+              onClick={() => void updateSet(set.id, { rir: set.rir === n ? null : n })}
+              className={`h-11 min-w-0 flex-1 rounded-lg border text-base font-semibold ${
+                set.rir === n ? "border-accent bg-accent text-accent-fg" : "border-border bg-surface-2"
+              }`}
+            >
+              {n === 5 ? "5+" : n}
+            </button>
+          ))}
+        </div>
+      )}
       {error && (
         <p role="alert" className="pb-1 pl-12 text-sm text-red-400">
           {error}

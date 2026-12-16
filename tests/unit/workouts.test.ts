@@ -16,7 +16,7 @@ async function ex(id: string, type: ExerciseType = "weight_reps") {
     newRow({
       id, name: id, type, category: "", level: null, force: null, mechanic: null, equipmentId: null,
       primaryMuscleIds: [], secondaryMuscleIds: [], instructions: [], source: "custom", seedId: null,
-      archived: false, userModified: true, formVideoUrl: null, formImageUrl: null,
+      archived: false, userModified: true, formVideoUrl: null, formImageUrl: null, trackRir: false,
     } as Omit<Exercise, "userId" | "createdAt" | "updatedAt" | "deletedAt">),
   );
 }

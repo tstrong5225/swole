@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { LibraryError, setExerciseFormSettings } from "@/lib/exerciseOps";
+import { LibraryError, setExerciseFormSettings, setExerciseTrackRir } from "@/lib/exerciseOps";
 import type { Exercise } from "@/lib/types";
 import { FormButton, FormThumb } from "./FormHelp";
 
@@ -23,6 +23,24 @@ export function ExerciseFormSettings({ exercise }: { exercise: Exercise }) {
   }
 
   return (
+    <>
+    <section className="mt-4 rounded-2xl border border-border bg-surface p-4" aria-label="Tracking">
+      <button
+        type="button"
+        role="switch"
+        aria-checked={exercise.trackRir}
+        onClick={() => void setExerciseTrackRir(exercise.id, !exercise.trackRir)}
+        className="flex h-12 w-full items-center justify-between text-left"
+      >
+        <span>
+          <span className="block font-semibold">Track RIR</span>
+          <span className="block text-sm text-muted">Reps in reserve on each set</span>
+        </span>
+        <span className={`rounded-full px-3 py-1 text-sm font-semibold ${exercise.trackRir ? "bg-accent text-accent-fg" : "bg-surface-2 text-muted"}`}>
+          {exercise.trackRir ? "On" : "Off"}
+        </span>
+      </button>
+    </section>
     <section className="mt-4 rounded-2xl border border-border bg-surface p-4" aria-label="Form help">
       <div className="flex items-center">
         <FormThumb exercise={exercise} />
@@ -63,5 +81,6 @@ export function ExerciseFormSettings({ exercise }: { exercise: Exercise }) {
         </p>
       )}
     </section>
+    </>
   );
 }

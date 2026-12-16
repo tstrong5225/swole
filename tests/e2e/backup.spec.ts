@@ -2,7 +2,7 @@ import { expect, test, devices } from "@playwright/test";
 import { readFileSync } from "node:fs";
 
 const EX = "Backup Test Press";
-const HEADER = "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE";
+const HEADER = "Date,Workout Name,Duration,Exercise Name,Set Order,Weight,Reps,Distance,Seconds,Notes,Workout Notes,RPE,RIR";
 
 test("export JSON + CSV, restore into a clean profile", async ({ page, browser, baseURL }) => {
   const errors: string[] = [];

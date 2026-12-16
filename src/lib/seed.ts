@@ -133,6 +133,7 @@ export async function applySeedRows(database: SwoleDB, data: SeedData): Promise<
         archived: false,
         formVideoUrl: null,
         formImageUrl: null,
+        trackRir: false,
         createdAt: t,
         updatedAt: t,
       })),

@@ -82,6 +82,10 @@ export function missingForComplete(type: ExerciseType, s: SetData): string[] {
   );
 }
 
+/** "RIR 2", "RIR 5+"; "" when not recorded. */
+export const formatRir = (rir: number | null | undefined): string =>
+  rir === null || rir === undefined ? "" : `RIR ${rir >= 5 ? "5+" : rir}`;
+
 /** True if any input field holds a value (0 counts as data). */
 export const hasData = (s: SetData): boolean =>
   s.weight !== null ||

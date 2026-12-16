@@ -1,0 +1,98 @@
+import "fake-indexeddb/auto";
+import Dexie from "dexie";
+import { beforeEach, describe, expect, it } from "vitest";
+import { exportBackup, exportWorkoutsCsv, restoreBackup, validateBackup, type Backup } from "@/lib/backup";
+import { SwoleDB } from "@/lib/db";
+import { setExerciseTrackRir } from "@/lib/exerciseOps";
+import { seedIfNeeded, type SeedData } from "@/lib/seed";
+import { formatRir } from "@/lib/workoutLogic";
+import * as W from "@/lib/workouts";
+
+const SEED: SeedData = {
+  equipment: [{ id: "seed:eq1", name: "Barbell" }],
+  muscles: [{ id: "seed:m1", name: "Chest" }],
+  exercises: [
+    { id: "seed:bench", name: "Bench", type: "weight_reps", category: "strength", level: null, force: null, mechanic: null, equipmentId: "seed:eq1", primaryMuscleIds: [], secondaryMuscleIds: [], instructions: [] },
+  ],
+};
+const loadSeed = async () => SEED;
+let db: SwoleDB;
+beforeEach(async () => {
+  db = new SwoleDB(`r-${Math.random()}`);
+  await seedIfNeeded(db, loadSeed);
+});
+
+async function logged(rir: number | null) {
+  const w = await W.startWorkout(db, 1000);
+  const r = await W.addExerciseToWorkout(w.id, "seed:bench", db, 1000);
+  if (!r.ok) throw new Error("x");
+  const [s] = await db.workoutSet.where("workoutExerciseId").equals(r.workoutExercise.id).toArray();
+  await W.updateSet(s.id, { weight: 100, reps: 5, rir }, db);
+  await W.completeSet(s.id, db, 1500);
+  await W.finishWorkout(w.id, db, 2000);
+  return s.id;
+}
+
+describe("RIR", () => {
+  it("off by default, toggles on any exercise", async () => {
+    expect((await db.exercise.get("seed:bench"))?.trackRir).toBe(false);
+    await setExerciseTrackRir("seed:bench", true, db);
+    expect(await db.exercise.get("seed:bench")).toMatchObject({ trackRir: true, userModified: true });
+  });
+  it("new sets have null rir; stores 0-5, clears with null, rejects others", async () => {
+    const w = await W.startWorkout(db, 1000);
+    const r = await W.addExerciseToWorkout(w.id, "seed:bench", db, 1000);
+    if (!r.ok) throw new Error("x");
+    const [s] = await db.workoutSet.where("workoutExerciseId").equals(r.workoutExercise.id).toArray();
+    expect(s.rir).toBeNull();
+    for (const n of [0, 3, 5]) {
+      await W.updateSet(s.id, { rir: n }, db);
+      expect((await db.workoutSet.get(s.id))?.rir).toBe(n);
+    }
+    expect((await W.updateSet(s.id, { rir: 6 }, db)).ok).toBe(false);
+    expect((await W.updateSet(s.id, { rir: 1.5 }, db)).ok).toBe(false);
+    expect((await W.updateSet(s.id, { rir: -1 }, db)).ok).toBe(false);
+    expect((await db.workoutSet.get(s.id))?.rir).toBe(5);
+    await W.updateSet(s.id, { rir: null }, db);
+    expect((await db.workoutSet.get(s.id))?.rir).toBeNull();
+  });
+  it("formatRir", () => {
+    expect([null, 0, 2, 5].map(formatRir)).toEqual(["", "RIR 0", "RIR 2", "RIR 5+"]);
+  });
+  it("CSV has an RIR column", async () => {
+    await logged(2);
+    const [head, row] = (await exportWorkoutsCsv(db)).trimEnd().split("\r\n");
+    expect(head.endsWith(",RPE,RIR")).toBe(true);
+    expect(row.endsWith(",,2")).toBe(true);
+  });
+  it("JSON backup round trip keeps rir and trackRir; old backups get defaults", async () => {
+    await setExerciseTrackRir("seed:bench", true, db);
+    const id = await logged(3);
+    const b = JSON.parse(JSON.stringify(await exportBackup(db))) as Backup;
+    expect(b.tables.workoutSet[0].rir).toBe(3);
+    const db2 = new SwoleDB(`r2-${Math.random()}`);
+    expect((await restoreBackup(b, { mode: "replace", database: db2, loadSeed })).ok).toBe(true);
+    expect((await db2.workoutSet.get(id))?.rir).toBe(3);
+    expect((await db2.exercise.get("seed:bench"))?.trackRir).toBe(true);
+
+    for (const r of b.tables.workoutSet) delete r.rir;
+    for (const r of b.tables.exercise) delete r.trackRir;
+    expect(validateBackup(b, db.verno).ok).toBe(true);
+    const db3 = new SwoleDB(`r3-${Math.random()}`);
+    await restoreBackup(b, { mode: "replace", database: db3, loadSeed });
+    expect((await db3.workoutSet.get(id))?.rir).toBeNull();
+    (b.tables.workoutSet[0] as Record<string, unknown>).rir = 9;
+    expect(validateBackup(b, db.verno).ok).toBe(false);
+  });
+  it("v5 migration defaults existing rows", async () => {
+    const name = `m5-${Math.random()}`;
+    const old = new Dexie(name);
+    old.version(1).stores({ exercise: "id", workoutSet: "id" });
+    await old.table("exercise").add({ id: "e" });
+    await old.table("workoutSet").add({ id: "s" });
+    old.close();
+    const up = new SwoleDB(name);
+    expect((await up.exercise.get("e"))?.trackRir).toBe(false);
+    expect((await up.workoutSet.get("s"))?.rir).toBeNull();
+  });
+});

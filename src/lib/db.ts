@@ -74,6 +74,17 @@ export class SwoleDB extends Dexie {
           r.formImageUrl ??= null;
         });
       });
+    // v5: reps in reserve (per-exercise toggle + per-set value).
+    this.version(5)
+      .stores({})
+      .upgrade(async (tx) => {
+        await tx.table("exercise").toCollection().modify((r: Record<string, unknown>) => {
+          r.trackRir ??= false;
+        });
+        await tx.table("workoutSet").toCollection().modify((r: Record<string, unknown>) => {
+          r.rir ??= null;
+        });
+      });
   }
 }
 

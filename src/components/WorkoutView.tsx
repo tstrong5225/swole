@@ -5,7 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { getWorkoutDetail } from "@/lib/summaries";
-import { formatPrevious, SET_TYPE_LETTER, setLabels } from "@/lib/workoutLogic";
+import { formatPrevious, formatRir, SET_TYPE_LETTER, setLabels } from "@/lib/workoutLogic";
 import { discardWorkout } from "@/lib/workouts";
 import { useSettings } from "@/lib/useSettings";
 import { ConfirmDialog } from "./Dialog";
@@ -49,6 +49,7 @@ export function WorkoutView() {
                 <li key={s.id} className={`flex gap-3 ${s.setType === "warmup" ? "text-muted" : ""}`}>
                   <span className="w-6 font-bold">{SET_TYPE_LETTER[s.setType] || labels[i]}</span>
                   <span className="tabular-nums">{formatPrevious(s, exercise?.type ?? "weight_reps", weightUnit)}</span>
+                  {s.rir !== null && <span className="text-muted">{formatRir(s.rir)}</span>}
                 </li>
               ))}
             </ul>

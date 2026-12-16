@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Exercise, WorkoutExercise, WorkoutSet } from "@/lib/types";
 import { setLabels, type SupersetInfo } from "@/lib/workoutLogic";
+import { setExerciseTrackRir } from "@/lib/exerciseOps";
 import {
   addSet,
   moveExercise,
@@ -136,6 +137,7 @@ export function ExerciseCard({
             previous={previous ?? null}
             restSeconds={restSeconds}
             onCompleted={onSetCompleted}
+            trackRir={exercise?.trackRir ?? false}
           />
         ))}
       </ul>
@@ -156,6 +158,14 @@ export function ExerciseCard({
             ...(ss
               ? [{ label: `Ungroup superset ${ss.letter}`, onClick: () => void ungroupSuperset(we.id) }]
               : [{ label: "Make superset...", onClick: onStartSelect }]),
+            ...(exercise
+              ? [
+                  {
+                    label: `Track RIR: ${exercise.trackRir ? "on (tap to turn off)" : "off (tap to turn on)"}`,
+                    onClick: () => void setExerciseTrackRir(exercise.id, !exercise.trackRir),
+                  },
+                ]
+              : []),
             { label: "Remove exercise", tone: "danger" as const, onClick: () => setConfirm(true) },
           ]}
         />

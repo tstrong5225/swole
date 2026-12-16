@@ -21,6 +21,7 @@ const tables = (d: SwoleDB) => [
 const alive = <T extends { deletedAt: number | null }>(r: T) =>
   r.deletedAt === null;
 const isActive = (w: Workout) => w.deletedAt === null && w.endedAt === null;
+const isRir = (n: number) => Number.isInteger(n) && n >= 0 && n <= 5;
 const stamp = (now: number) => ({ deletedAt: now, updatedAt: now });
 
 export type Result = { ok: true } | { ok: false; reason: string };
@@ -422,6 +423,7 @@ async function insertSet(
       distance: src?.distance ?? null,
       distanceUnit: src?.distanceUnit ?? null,
       rpe: null,
+      rir: null,
       completedAt: null,
       note: "",
     },
@@ -454,6 +456,7 @@ export type SetChanges = Partial<
     | "seconds"
     | "distance"
     | "rpe"
+    | "rir"
     | "setType"
     | "note"
   >
@@ -469,6 +472,7 @@ export async function updateSet(
     const s = await d.workoutSet.get(id);
     if (!s || !alive(s)) return fail("not_found");
     const allowed: SetChanges = {};
+    if (changes.rir !== undefined && changes.rir !== null && !isRir(changes.rir)) return fail("invalid_rir");
     for (const k of [
       "weight",
       "weightUnit",
@@ -476,6 +480,7 @@ export async function updateSet(
       "seconds",
       "distance",
       "rpe",
+      "rir",
       "setType",
       "note",
     ] as const)

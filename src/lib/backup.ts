@@ -74,6 +74,7 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     userModified: bool,
     formVideoUrl: (v) => v === null || str(v),
     formImageUrl: (v) => v === null || str(v),
+    trackRir: bool,
   },
   equipment: { ...SYNC, ...named },
   muscle: { ...SYNC, ...named },
@@ -92,6 +93,7 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     distance: nnum,
     distanceUnit: nOneOf("mi", "km", "m"),
     rpe: nnum,
+    rir: (v) => v === null || (num(v) && Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5),
     completedAt: nnum,
     note: str,
   },
@@ -119,7 +121,8 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
 
 /** Fields added after backup version 1 shipped: old backups lack them and get these defaults. */
 const DEFAULTS: Partial<Record<BackupTable, Record<string, unknown>>> = {
-  exercise: { formVideoUrl: null, formImageUrl: null },
+  exercise: { formVideoUrl: null, formImageUrl: null, trackRir: false },
+  workoutSet: { rir: null },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -347,6 +350,7 @@ export const CSV_HEADERS = [
   "Notes",
   "Workout Notes",
   "RPE",
+  "RIR",
 ] as const;
 
 /** RFC 4180 quoting; text fields starting with = + - @ (or tab/CR) get a leading apostrophe. */
@@ -405,6 +409,7 @@ export async function exportWorkoutsCsv(database: SwoleDB = db): Promise<string>
             csvText(s.note),
             csvText(w.notes),
             csvNum(s.rpe, ""),
+            csvNum(s.rir, ""),
           ].join(","),
         );
       });
