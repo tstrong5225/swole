@@ -11,6 +11,7 @@ import {
   listMessages,
   listThreads,
   setActiveThreadId,
+  storePasscode,
   type CoachFailure,
 } from "@/lib/coachChat";
 import { COACH_MAX_MESSAGE_CHARS, type CoachMode } from "@/lib/coachProtocol";
@@ -57,6 +58,25 @@ export function CoachChat() {
   const bottom = useRef<HTMLDivElement>(null);
   const busy = useRef(false);
   const kb = useKeyboardInset();
+  const [passcodeDraft, setPasscodeDraft] = useState("");
+  const threadRef = useRef<string | null>(null);
+  const composer = useRef<HTMLFormElement>(null);
+  const [composerH, setComposerH] = useState(72);
+  useEffect(() => {
+    threadRef.current = threadId;
+  }, [threadId]);
+
+  // Keep the end-of-conversation marker above the fixed composer (and the rest timer).
+  useEffect(() => {
+    const el = composer.current;
+    if (!el) return;
+    const update = () => setComposerH(Math.ceil(el.getBoundingClientRect().height));
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -77,7 +97,7 @@ export function CoachChat() {
   const count = messages?.length ?? 0;
   useEffect(() => {
     bottom.current?.scrollIntoView?.({ block: "end" });
-  }, [count, pending, error]);
+  }, [count, pending, error, composerH, kb]);
 
   const send = useCallback(
     async (text: string | null, mode: CoachMode) => {
@@ -91,14 +111,17 @@ export function CoachChat() {
         if (text !== null) {
           const r = await appendMessage(tid, "user", text);
           tid = r.threadId;
+          threadRef.current = tid;
           setThreadId(tid);
         }
         if (!tid) return;
         const history = await listMessages(tid);
         const ctx = await buildCoachContext();
         const res = await askCoach(history, ctx, mode);
+        // A reply for a chat that was deleted meanwhile is dropped (appendMessage returns null);
+        // it never recreates the chat or steals the selection.
         if (res.ok) await appendMessage(tid, "assistant", res.reply);
-        else setError(res);
+        else if (threadRef.current === tid) setError(res);
       } finally {
         busy.current = false;
         setPending(false);
@@ -129,7 +152,7 @@ export function CoachChat() {
   const counts = summary?.counts;
 
   return (
-    <div className="pb-28">
+    <div>
       <div className="flex items-center justify-between gap-2">
         <h1 className="text-2xl font-bold tracking-tight">AI Coach</h1>
         <div className="flex gap-2">
@@ -246,21 +269,49 @@ export function CoachChat() {
       {error && (
         <div role="alert" data-testid="coach-error" data-kind={error.kind} className="mt-3 rounded-2xl border border-border bg-surface p-3 text-sm">
           <p className={error.kind === "not_configured" ? "text-amber-300" : "text-red-400"}>{error.message}</p>
-          {error.kind !== "not_configured" && lastIsUser && (
+          {error.kind === "passcode" && (
+            <form
+              className="mt-2 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const v = passcodeDraft.trim();
+                if (!v) return;
+                storePasscode(v);
+                setPasscodeDraft("");
+                void send(null, lastMode.current);
+              }}
+            >
+              <input
+                type="password"
+                aria-label="Coach passcode"
+                autoComplete="off"
+                value={passcodeDraft}
+                onChange={(e) => setPasscodeDraft(e.target.value)}
+                className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 text-base"
+              />
+              <button type="submit" disabled={pending || !passcodeDraft.trim()} className="h-11 rounded-xl bg-accent px-4 font-semibold text-accent-fg disabled:opacity-50">
+                Unlock
+              </button>
+            </form>
+          )}
+          {error.kind !== "not_configured" && error.kind !== "passcode" && lastIsUser && (
             <button type="button" onClick={() => void send(null, lastMode.current)} disabled={pending} className="mt-2 h-11 rounded-xl bg-surface-2 px-4 font-semibold">
               Retry
             </button>
           )}
         </div>
       )}
-      <div ref={bottom} />
+      {/* Marker sits just above the composer + rest timer; the spacer lets the page scroll that far. */}
+      <div ref={bottom} aria-hidden style={{ scrollMarginBottom: `calc(${composerH}px + var(--rest-h, 0px) + ${kb > 0 ? "0px" : "var(--tabbar-h) + env(safe-area-inset-bottom)"} + 0.5rem)` }} />
+      <div aria-hidden style={{ height: `calc(${composerH}px + var(--rest-h, 0px))` }} />
 
       <form
+        ref={composer}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
-        style={{ bottom: kb > 0 ? kb : "calc(var(--tabbar-h) + env(safe-area-inset-bottom))" }}
+        style={{ bottom: kb > 0 ? kb : "calc(var(--tabbar-h) + env(safe-area-inset-bottom) + var(--rest-h, 0px))" }}
         className="fixed inset-x-0 z-[55] border-t border-border bg-bg pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
       >
         <div className="mx-auto flex max-w-2xl items-end gap-2 px-4 py-2">

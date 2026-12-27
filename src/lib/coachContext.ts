@@ -17,6 +17,10 @@ export const BALANCE_WEEKS = 4;
 const MAX_PRS = 40;
 const MAX_TRENDS = 25;
 const MAX_NAMES = 450;
+const MAX_TEMPLATES = 30;
+const MAX_TEMPLATE_EXERCISES = 15;
+const MIN_TREND_SESSIONS = 3;
+const trunc = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 export interface CoachCounts {
   workouts: number;
@@ -44,18 +48,29 @@ export interface CoachContext {
     minutes: number;
     exercises: { name: string; superset: string | null; sets: string[] }[];
   }[];
+  /**
+   * Records per exercise, each with its OWN date (a rep PR and a weight PR can happen in different
+   * workouts). Fields that don't apply to the exercise type are omitted. `lastTrained` is the date of
+   * the most recent session.
+   */
   personalRecords: {
     exercise: string;
-    bestWeight: number | null;
-    bestWeightReps: number | null;
-    bestE1rm: number | null;
-    bestReps: number | null;
-    date: string;
+    type: Exercise["type"];
+    lastTrained: string;
+    bestWeight?: { value: number; reps: number | null; date: string };
+    bestE1rm?: { value: number; date: string };
+    bestReps?: { value: number; date: string };
+    bestSeconds?: { value: number; date: string };
+    bestDistance?: { value: number; unit: string; date: string };
+    /** Assisted exercises: LESS assistance is better. */
+    lowestAssistance?: { value: number; reps: number | null; date: string };
   }[];
   weeklyVolume: { weekStart: string; workouts: number; sets: number; volume: number }[];
   muscleBalance: { muscle: string; sets: number; sharePct: number }[];
   trends: { exercise: string; trend: Trend; sessions: number; latest: number; best: number; metric: string; daysSince: number }[];
   templates: { name: string; exercises: string[] }[];
+  /** Present only when older/longer templates were left out to keep the request small. */
+  templatesNote?: string;
   availableExercises: { names: string[]; total: number; truncated: boolean; note: string };
 }
 
@@ -96,14 +111,29 @@ export function classifyTrend(values: number[]): Trend {
 interface SetView {
   weight: number | null; // in user unit
   reps: number | null;
+  seconds: number | null;
+  distance: number | null;
+  distanceUnit: string | null;
   rir: number | null;
   type: Exercise["type"];
 }
 
-function fmtSet(s: SetView): string {
-  const w = s.weight !== null && s.weight > 0 ? `${roundTo(s.weight, 1)}` : "BW";
-  const r = s.reps ?? "?";
-  return `${w}x${r}${s.rir !== null ? ` @RIR${s.rir}` : ""}`;
+/** One set as text, by exercise type. `?` marks a value that wasn't logged. */
+export function fmtSet(s: SetView): string {
+  const wt = s.weight !== null && s.weight > 0 ? `${roundTo(s.weight, 1)}` : null;
+  const rir = s.rir !== null ? ` @RIR${s.rir}` : "";
+  switch (s.type) {
+    case "duration":
+      return `${s.seconds ?? "?"}s${wt ? ` +${wt}` : ""}${rir}`;
+    case "distance":
+      return `${s.distance !== null ? `${roundTo(s.distance, 2)}${s.distanceUnit ?? ""}` : "?"}${s.seconds !== null ? ` in ${s.seconds}s` : ""}${rir}`;
+    case "assisted_bodyweight":
+      return `assist ${wt ?? 0}x${s.reps ?? "?"}${rir}`;
+    case "bodyweight_reps":
+      return `${wt ? `BW+${wt}` : "BW"}x${s.reps ?? "?"}${rir}`;
+    default:
+      return `${wt ?? "BW"}x${s.reps ?? "?"}${rir}`;
+  }
 }
 
 export async function buildCoachContext(
@@ -150,26 +180,49 @@ export async function buildCoachContext(
   const toView = (s: WorkoutSet, type: Exercise["type"]): SetView => ({
     weight: s.weight === null ? null : convertWeight(s.weight, s.weightUnit, unit),
     reps: s.reps,
+    seconds: s.seconds,
+    distance: s.distance,
+    distanceUnit: s.distanceUnit,
     rir: s.rir,
     type,
   });
+  const METERS: Record<string, number> = { m: 1, km: 1000, mi: 1609.344 };
 
   // ---- per workout / per exercise aggregation (working sets only; warm-ups excluded) ----
+  // One Session per exercise per workout (repeated rows of the same exercise are merged), holding
+  // one value per measurement; trends only ever compare the SAME measurement across sessions.
   interface Session {
     at: number;
-    best: number; // metric per session
-    bestE1rm: number | null;
-    bestWeight: number;
-    bestWeightReps: number | null;
-    bestReps: number;
+    e1rm: number | null;
+    topWeight: number | null;
+    topReps: number | null;
+    topSeconds: number | null;
+  }
+  interface Rec {
+    value: number;
+    at: number;
+    reps?: number | null;
+    unit?: string;
+  }
+  interface Pr {
+    type: Exercise["type"];
+    last: number;
+    weight?: Rec;
+    e1rm?: Rec;
+    reps?: Rec;
+    seconds?: Rec;
+    distance?: Rec & { meters: number };
+    assist?: Rec;
   }
   const sessions = new Map<string, Session[]>(); // exerciseId -> chronological
-  const pr = new Map<string, { w: number; wReps: number | null; e: number | null; reps: number; at: number; last: number }>();
+  const pr = new Map<string, Pr>();
   const recentWorkouts: CoachContext["recentWorkouts"] = [];
   const weekly = new Map<number, { workouts: number; sets: number; volume: number }>();
   const muscleSets = new Map<string, number>();
   const balanceFrom = now - BALANCE_WEEKS * 7 * DAY;
   const volumeFrom = weekStart(now) - (VOLUME_WEEKS - 1) * 7 * DAY;
+  const bump = (cur: Rec | undefined, value: number, at: number, extra: Partial<Rec> = {}): Rec =>
+    cur === undefined || value > cur.value ? { value, at, ...extra } : cur;
 
   // Oldest first so sessions are chronological.
   for (const w of [...finished].reverse()) {
@@ -180,29 +233,56 @@ export async function buildCoachContext(
       cur.workouts++;
       weekly.set(wk, cur);
     }
+    const byExercise = new Map<string, { ex: Exercise; sets: WorkoutSet[] }>();
     for (const we of (wesByWorkout.get(w.id) ?? []).sort((a, b) => a.order - b.order)) {
       const ex = exById.get(we.exerciseId);
       if (!ex) continue;
       const working = (setsByWe.get(we.id) ?? []).filter((s) => s.setType !== "warmup");
       if (!working.length) continue;
-      let sBest = 0;
-      let sE1 = 0;
-      let sWeight = 0;
-      let sWeightReps: number | null = null;
-      let sReps = 0;
+      const g = byExercise.get(ex.id);
+      if (g) g.sets.push(...working);
+      else byExercise.set(ex.id, { ex, sets: [...working] });
+    }
+    for (const { ex, sets: working } of byExercise.values()) {
+      // weight_reps / bodyweight_reps: `weight` is the load (added weight for bodyweight work).
+      // assisted_bodyweight: `weight` is assistance, never load. duration/distance: no load PRs.
+      const loaded = ex.type === "weight_reps" || ex.type === "bodyweight_reps";
+      const repBased = loaded || ex.type === "assisted_bodyweight";
+      const p: Pr = pr.get(ex.id) ?? { type: ex.type, last: w.startedAt };
+      const ses: Session = { at: w.startedAt, e1rm: null, topWeight: null, topReps: null, topSeconds: null };
       for (const raw of working) {
         const v = toView(raw, ex.type);
-        const e = e1rm(v.weight, v.reps);
-        if (e !== null && e > sE1) sE1 = e;
-        if (v.weight !== null && v.weight > sWeight) {
-          sWeight = v.weight;
-          sWeightReps = v.reps;
+        if (loaded) {
+          const e = e1rm(v.weight, v.reps);
+          if (e !== null) {
+            ses.e1rm = Math.max(ses.e1rm ?? 0, e);
+            p.e1rm = bump(p.e1rm, e, w.startedAt);
+          }
+          if (v.weight !== null && v.weight > 0) {
+            if (ses.topWeight === null || v.weight > ses.topWeight) ses.topWeight = v.weight;
+            p.weight = bump(p.weight, v.weight, w.startedAt, { reps: v.reps });
+          }
         }
-        if (v.reps !== null && v.reps > sReps) sReps = v.reps;
+        if (repBased && v.reps !== null && v.reps > 0) {
+          ses.topReps = Math.max(ses.topReps ?? 0, v.reps);
+          p.reps = bump(p.reps, v.reps, w.startedAt);
+        }
+        if (ex.type === "assisted_bodyweight" && v.weight !== null && v.weight >= 0) {
+          // Lower assistance is better: invert the comparison.
+          if (!p.assist || v.weight < p.assist.value) p.assist = { value: v.weight, at: w.startedAt, reps: v.reps };
+        }
+        if (ex.type === "duration" && v.seconds !== null && v.seconds > 0) {
+          ses.topSeconds = Math.max(ses.topSeconds ?? 0, v.seconds);
+          p.seconds = bump(p.seconds, v.seconds, w.startedAt);
+        }
+        if (ex.type === "distance" && v.distance !== null && v.distance > 0) {
+          const meters = v.distance * (METERS[v.distanceUnit ?? "m"] ?? 1);
+          if (!p.distance || meters > p.distance.meters) p.distance = { value: v.distance, unit: v.distanceUnit ?? "", at: w.startedAt, meters };
+        }
         if (inVolume) {
           const cur = weekly.get(wk)!;
           cur.sets++;
-          if (v.weight && v.reps) cur.volume += v.weight * v.reps;
+          if (loaded && v.weight && v.reps) cur.volume += v.weight * v.reps;
         }
       }
       if (w.startedAt >= balanceFrom) {
@@ -212,20 +292,11 @@ export async function buildCoachContext(
         // Spread each set evenly across the listed primary muscles.
         for (const m of key) muscleSets.set(m, (muscleSets.get(m) ?? 0) + working.length / key.length);
       }
-      sBest = sE1 > 0 ? sE1 : sWeight > 0 ? sWeight : sReps;
-      const list = sessions.get(ex.id) ?? [];
-      list.push({ at: w.startedAt, best: sBest, bestE1rm: sE1 > 0 ? sE1 : null, bestWeight: sWeight, bestWeightReps: sWeightReps, bestReps: sReps });
-      sessions.set(ex.id, list);
-      const p = pr.get(ex.id) ?? { w: 0, wReps: null, e: null, reps: 0, at: w.startedAt, last: w.startedAt };
-      if (sWeight > p.w) {
-        p.w = sWeight;
-        p.wReps = sWeightReps;
-        p.at = w.startedAt;
-      }
-      if (sE1 > 0 && (p.e === null || sE1 > p.e)) p.e = sE1;
-      if (sReps > p.reps) p.reps = sReps;
       p.last = w.startedAt;
       pr.set(ex.id, p);
+      const list = sessions.get(ex.id) ?? [];
+      list.push(ses);
+      sessions.set(ex.id, list);
     }
   }
 
@@ -257,18 +328,20 @@ export async function buildCoachContext(
     });
   }
 
-  // PRs: most recently trained first
-  const personalRecords = [...pr.entries()]
+  // PRs: most recently trained first; every record carries its own date
+  const personalRecords: CoachContext["personalRecords"] = [...pr.entries()]
     .sort((a, b) => b[1].last - a[1].last)
     .slice(0, MAX_PRS)
-    .map(([id, p]) => ({
-      exercise: exById.get(id)!.name,
-      bestWeight: p.w > 0 ? roundTo(p.w, 1) : null,
-      bestWeightReps: p.w > 0 ? p.wReps : null,
-      bestE1rm: p.e !== null ? roundTo(p.e, 1) : null,
-      bestReps: p.reps > 0 ? p.reps : null,
-      date: ymd(p.at),
-    }));
+    .map(([id, p]) => {
+      const out: CoachContext["personalRecords"][number] = { exercise: exById.get(id)!.name, type: p.type, lastTrained: ymd(p.last) };
+      if (p.weight) out.bestWeight = { value: roundTo(p.weight.value, 1), reps: p.weight.reps ?? null, date: ymd(p.weight.at) };
+      if (p.e1rm) out.bestE1rm = { value: roundTo(p.e1rm.value, 1), date: ymd(p.e1rm.at) };
+      if (p.reps) out.bestReps = { value: p.reps.value, date: ymd(p.reps.at) };
+      if (p.seconds) out.bestSeconds = { value: p.seconds.value, date: ymd(p.seconds.at) };
+      if (p.distance) out.bestDistance = { value: roundTo(p.distance.value, 2), unit: p.distance.unit ?? "", date: ymd(p.distance.at) };
+      if (p.assist) out.lowestAssistance = { value: roundTo(p.assist.value, 1), reps: p.assist.reps ?? null, date: ymd(p.assist.at) };
+      return out;
+    });
 
   const weeklyVolume: CoachContext["weeklyVolume"] = [];
   for (let i = 0; i < VOLUME_WEEKS; i++) {
@@ -288,22 +361,44 @@ export async function buildCoachContext(
       sharePct: totalMuscleSets ? Math.round((n / totalMuscleSets) * 100) : 0,
     }));
 
+  // Trends compare ONE measurement across sessions. Candidates per exercise type, in order of
+  // preference; the first with >= MIN_TREND_SESSIONS comparable sessions INCLUDING the latest wins.
+  // Assisted and distance work are not trended (less assistance / mixed units don't fit one scale).
+  type Cand = { label: string; pick: (x: Session) => number | null };
+  const CANDS: Record<Exercise["type"], Cand[]> = {
+    weight_reps: [
+      { label: `best e1RM (${unit})`, pick: (x) => x.e1rm },
+      { label: `top weight (${unit})`, pick: (x) => x.topWeight },
+    ],
+    bodyweight_reps: [
+      { label: `best e1RM with added weight (${unit})`, pick: (x) => x.e1rm },
+      { label: "top reps", pick: (x) => x.topReps },
+    ],
+    duration: [{ label: "top hold (seconds)", pick: (x) => x.topSeconds }],
+    assisted_bodyweight: [],
+    distance: [],
+  };
   const trends: CoachContext["trends"] = [];
   for (const [id, list] of sessions) {
     const recentEnough = now - list[list.length - 1].at <= 8 * 7 * DAY;
-    if (!recentEnough || list.length < 3) continue;
+    if (!recentEnough) continue;
     const ex = exById.get(id)!;
-    const values = list.map((x) => x.best);
-    const metric = list.some((x) => x.bestE1rm !== null) ? `best e1RM (${unit})` : list.some((x) => x.bestWeight > 0) ? `top weight (${unit})` : "top reps";
-    trends.push({
-      exercise: ex.name,
-      trend: classifyTrend(values),
-      sessions: list.length,
-      latest: roundTo(values[values.length - 1], 1),
-      best: roundTo(Math.max(...values), 1),
-      metric,
-      daysSince: Math.max(0, Math.floor((now - list[list.length - 1].at) / DAY)),
-    });
+    for (const c of CANDS[ex.type]) {
+      if (c.pick(list[list.length - 1]) === null) continue;
+      const eligible = list.filter((x) => c.pick(x) !== null);
+      if (eligible.length < MIN_TREND_SESSIONS) continue;
+      const values = eligible.map((x) => c.pick(x) as number);
+      trends.push({
+        exercise: ex.name,
+        trend: classifyTrend(values),
+        sessions: eligible.length,
+        latest: roundTo(values[values.length - 1], 1),
+        best: roundTo(Math.max(...values), 1),
+        metric: c.label,
+        daysSince: Math.max(0, Math.floor((now - list[list.length - 1].at) / DAY)),
+      });
+      break;
+    }
   }
   const trendRank: Record<Trend, number> = { plateau: 0, regressing: 1, progressing: 2, steady: 3, insufficient: 4 };
   trends.sort((a, b) => trendRank[a.trend] - trendRank[b.trend] || b.sessions - a.sessions);
@@ -316,19 +411,25 @@ export async function buildCoachContext(
     if (l) l.push(r);
     else reByRoutine.set(r.routineId, [r]);
   }
-  const templates = liveRoutines.map((r) => ({
-    name: r.name,
-    exercises: (reByRoutine.get(r.id) ?? [])
+  const allTemplates = liveRoutines.map((r) => {
+    const items = (reByRoutine.get(r.id) ?? [])
       .sort((a, b) => a.order - b.order)
       .flatMap((x) => {
         const e = exById.get(x.exerciseId);
         if (!e || !alive(e)) return [];
-        const target = [x.targetSets ? `${x.targetSets}x${x.targetReps ?? "?"}` : null, x.targetRir !== null && x.targetRir !== undefined ? `RIR${x.targetRir}` : null]
+        const target = [x.targetSets ? `${x.targetSets}x${trunc(String(x.targetReps ?? "?"), 20)}` : null, x.targetRir !== null && x.targetRir !== undefined ? `RIR${x.targetRir}` : null]
           .filter(Boolean)
           .join(" ");
-        return [target ? `${e.name} (${target})` : e.name];
-      }),
-  }));
+        return [trunc(target ? `${e.name} (${target})` : e.name, 100)];
+      });
+    return { name: trunc(r.name, 80), exercises: items.slice(0, MAX_TEMPLATE_EXERCISES), more: Math.max(0, items.length - MAX_TEMPLATE_EXERCISES) };
+  });
+  // Newest templates first; older ones (and long exercise lists) are cut with a disclosure.
+  const templates = allTemplates.slice(0, MAX_TEMPLATES).map((t) => ({ name: t.name, exercises: t.more ? [...t.exercises, `…and ${t.more} more`] : t.exercises }));
+  const templatesNote =
+    allTemplates.length > MAX_TEMPLATES || allTemplates.some((t) => t.more)
+      ? `Only the ${Math.min(allTemplates.length, MAX_TEMPLATES)} most recently edited of ${allTemplates.length} templates are listed, with at most ${MAX_TEMPLATE_EXERCISES} exercises each.`
+      : undefined;
 
   // available exercise names: used (recent first) -> custom -> seeded "common" ones
   const library = exercises.filter((e) => alive(e) && !e.archived);
@@ -353,7 +454,7 @@ export async function buildCoachContext(
     generatedAt: new Date(now).toISOString(),
     today: `${WEEKDAYS[new Date(now).getDay()]} ${ymd(now)}`,
     unit,
-    unitNote: `All weights are in ${unit}; sets logged in the other unit were converted. Warm-up sets are excluded. e1RM = Epley estimate (reps 1-10 only). BW = bodyweight set with no added weight.`,
+    unitNote: `All weights are in ${unit}; sets logged in the other unit were converted. Warm-up sets are excluded. e1RM = Epley estimate (reps 1-10 only). BW = bodyweight set with no added weight; "BW+25" = 25 added. "assist 30" = 30 of assistance (less is better). Durations are seconds. Trends compare one measurement only (e.g. e1RM, or top weight when e1RM isn't available) and need 3+ comparable sessions.`,
     counts: { workouts: finished.length, exercisesLogged, libraryExercises: library.length, templates: liveRoutines.length },
     workoutInProgress: liveWorkouts.some((w) => w.endedAt === null),
     daysSinceLastWorkout: lastAt === null ? null : Math.max(0, Math.floor((now - lastAt) / DAY)),
@@ -363,6 +464,7 @@ export async function buildCoachContext(
     muscleBalance,
     trends: trends.slice(0, MAX_TRENDS),
     templates,
+    ...(templatesNote ? { templatesNote } : {}),
     availableExercises: {
       names: names.slice(0, MAX_NAMES),
       total: names.length,
@@ -373,15 +475,45 @@ export async function buildCoachContext(
   return fitContext(ctx);
 }
 
-/** Shrink (names first, then oldest workouts) until the JSON fits the route's limit. */
-export function fitContext(ctx: CoachContext, max: number = COACH_MAX_CONTEXT_CHARS): CoachContext {
-  const size = () => JSON.stringify(ctx).length;
+const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
+
+/**
+ * Return a copy shrunk until its serialized UTF-8 size is <= `max` bytes (the server checks
+ * characters, which is never more than bytes). Every collection is bounded: names first, then
+ * oldest workouts, PRs, trends, templates, and finally the names and workouts entirely.
+ */
+export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_CHARS): CoachContext {
+  const ctx: CoachContext = {
+    ...input,
+    recentWorkouts: [...input.recentWorkouts],
+    personalRecords: [...input.personalRecords],
+    trends: [...input.trends],
+    templates: [...input.templates],
+    muscleBalance: [...input.muscleBalance],
+    availableExercises: { ...input.availableExercises, names: [...input.availableExercises.names] },
+  };
+  const size = () => bytes(ctx);
   const names = ctx.availableExercises;
-  while (size() > max && names.names.length > 60) {
-    names.names = names.names.slice(0, Math.floor(names.names.length * 0.8));
+  const cut = (n: number) => {
+    names.names = names.names.slice(0, n);
     names.truncated = true;
-  }
+  };
+  while (size() > max && names.names.length > 60) cut(Math.floor(names.names.length * 0.8));
   while (size() > max && ctx.recentWorkouts.length > 5) ctx.recentWorkouts.pop();
   while (size() > max && ctx.personalRecords.length > 10) ctx.personalRecords.pop();
+  while (size() > max && ctx.trends.length > 5) ctx.trends.pop();
+  while (size() > max && ctx.templates.length > 3) {
+    ctx.templates.pop();
+    ctx.templatesNote = "Older templates were left out to keep the request small.";
+  }
+  // Last resorts: still bounded, never an error.
+  while (size() > max && names.names.length > 0) cut(Math.floor(names.names.length / 2));
+  while (size() > max && ctx.recentWorkouts.length > 0) ctx.recentWorkouts.pop();
+  while (size() > max && ctx.templates.length > 0) {
+    ctx.templates.pop();
+    ctx.templatesNote = "Templates were left out to keep the request small.";
+  }
+  while (size() > max && ctx.personalRecords.length > 0) ctx.personalRecords.pop();
+  while (size() > max && ctx.trends.length > 0) ctx.trends.pop();
   return ctx;
 }

@@ -1,12 +1,13 @@
 import { db, newRow, softDelete, type SwoleDB } from "./db";
 import {
+  COACH_MAX_BODY_BYTES,
   COACH_MAX_MESSAGE_CHARS,
   COACH_MAX_MESSAGES,
   COACH_NOT_CONFIGURED,
   type CoachMode,
   type CoachResponseBody,
 } from "./coachProtocol";
-import type { CoachContext } from "./coachContext";
+import { fitContext, type CoachContext } from "./coachContext";
 import type { CoachMessage, CoachThread } from "./types";
 
 const ACTIVE_KEY = "coachActiveThread";
@@ -36,29 +37,51 @@ export const threadTitle = (text: string) => {
   return t.length > 60 ? `${t.slice(0, 57)}...` : t || "New chat";
 };
 
-/** Append a message, creating the thread when `threadId` is null. One transaction. */
+/**
+ * Append a message in one transaction.
+ * - user: creates the thread when `threadId` is null (or the thread is gone) and makes it active.
+ * - assistant: only ever appends to a thread that still exists; it never creates a thread or moves
+ *   the active selection. A reply that arrives after its chat was deleted is discarded (returns
+ *   null), so a late response can't resurrect a deleted conversation or hijack the view.
+ */
+export async function appendMessage(
+  threadId: string | null,
+  role: "user",
+  content: string,
+  d?: SwoleDB,
+  now?: number,
+): Promise<{ threadId: string; message: CoachMessage }>;
+export async function appendMessage(
+  threadId: string | null,
+  role: "user" | "assistant",
+  content: string,
+  d?: SwoleDB,
+  now?: number,
+): Promise<{ threadId: string; message: CoachMessage } | null>;
 export async function appendMessage(
   threadId: string | null,
   role: "user" | "assistant",
   content: string,
   d: SwoleDB = db,
   now = Date.now(),
-): Promise<{ threadId: string; message: CoachMessage }> {
+): Promise<{ threadId: string; message: CoachMessage } | null> {
   return d.transaction("rw", d.coachThread, d.coachMessage, d.meta, async () => {
     let id = threadId;
     const existing = id ? await d.coachThread.get(id) : undefined;
-    if (!existing || !alive(existing)) {
+    const isAlive = !!existing && alive(existing);
+    if (role === "assistant" && !isAlive) return null;
+    if (!isAlive) {
       const t = newRow({ title: threadTitle(content) }, now) as CoachThread;
       await d.coachThread.add(t);
       id = t.id;
     } else {
-      await d.coachThread.update(existing.id, { updatedAt: now });
+      await d.coachThread.update(existing!.id, { updatedAt: now });
     }
     const last = await d.coachMessage.where("threadId").equals(id!).filter(alive).toArray();
     const order = last.reduce((m, x) => Math.max(m, x.order), -1) + 1;
     const message = newRow({ threadId: id!, order, role, content }, now) as CoachMessage;
     await d.coachMessage.add(message);
-    await setActiveThreadId(id, d);
+    if (role === "user") await setActiveThreadId(id, d);
     return { threadId: id!, message };
   });
 }
@@ -75,20 +98,72 @@ export async function deleteThread(id: string, d: SwoleDB = db, now = Date.now()
 
 // ---- request ------------------------------------------------------------------------
 
-export type CoachFailure = { kind: "not_configured" | "offline" | "rate_limited" | "error"; message: string };
+export type CoachFailure = {
+  kind: "not_configured" | "offline" | "rate_limited" | "passcode" | "error";
+  message: string;
+};
 
-/** Newest messages that fit the server's limits (count + per-message length). */
-export function trimHistory(msgs: { role: "user" | "assistant"; content: string }[]) {
-  const recent = msgs.slice(-COACH_MAX_MESSAGES).map((m) => ({
+const enc = new TextEncoder();
+export const utf8Bytes = (v: unknown): number => enc.encode(typeof v === "string" ? v : JSON.stringify(v)).length;
+/** Room for the JSON keys, mode and punctuation around messages + context. */
+const ENVELOPE_BYTES = 1_000;
+
+type Turn = { role: "user" | "assistant"; content: string };
+
+/**
+ * Newest messages that fit the server's limits: count, per-message length and, when `maxBytes` is
+ * given, the UTF-8 size of the serialized messages. Oldest complete turns are dropped first and the
+ * result always starts on a user turn. The final (newest) message is always kept.
+ */
+export function trimHistory(msgs: Turn[], maxBytes: number = Infinity): Turn[] {
+  let recent: Turn[] = msgs.slice(-COACH_MAX_MESSAGES).map((m) => ({
     role: m.role,
     content: m.content.length > COACH_MAX_MESSAGE_CHARS ? m.content.slice(0, COACH_MAX_MESSAGE_CHARS) : m.content,
   }));
-  while (recent.length && recent[0].role !== "user") recent.shift();
+  const startOnUser = () => {
+    while (recent.length > 1 && recent[0].role !== "user") recent.shift();
+    if (recent.length === 1 && recent[0].role !== "user") recent = [];
+  };
+  startOnUser();
+  while (recent.length > 1 && utf8Bytes(recent) > maxBytes) {
+    recent.shift();
+    startOnUser();
+  }
   return recent;
 }
 
+export const PASSCODE_STORAGE_KEY = "swole.coachPasscode";
+/** The Coach passcode lives only in this browser's localStorage; it is never part of the bundle. */
+export function getStoredPasscode(): string {
+  try {
+    return localStorage.getItem(PASSCODE_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+export function storePasscode(v: string): void {
+  try {
+    if (v) localStorage.setItem(PASSCODE_STORAGE_KEY, v);
+    else localStorage.removeItem(PASSCODE_STORAGE_KEY);
+  } catch {
+    /* private mode: the user will just be asked again */
+  }
+}
+
+/** Build the exact request body, guaranteed to be within the server's byte limit (or null). */
+export function buildRequestBody(history: Turn[], context: CoachContext, mode: CoachMode): string | null {
+  let ctx = fitContext(context);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const budget = COACH_MAX_BODY_BYTES - utf8Bytes(ctx) - ENVELOPE_BYTES;
+    const body = JSON.stringify({ messages: trimHistory(history, budget), workoutContext: ctx, mode });
+    if (utf8Bytes(body) <= COACH_MAX_BODY_BYTES) return body;
+    ctx = fitContext(ctx, Math.floor(utf8Bytes(ctx) * 0.6));
+  }
+  return null;
+}
+
 export async function askCoach(
-  history: { role: "user" | "assistant"; content: string }[],
+  history: Turn[],
   context: CoachContext,
   mode: CoachMode,
   fetchImpl: typeof fetch = fetch,
@@ -96,15 +171,15 @@ export async function askCoach(
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     return { ok: false, kind: "offline", message: "You're offline. The AI Coach needs an internet connection; your chat is saved and you can retry when you're back online." };
   }
+  const body = buildRequestBody(history, context, mode);
+  if (body === null) return { ok: false, kind: "error", message: "This conversation is too large to send. Start a new chat and try again." };
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 70_000);
   try {
-    const res = await fetchImpl("/api/coach", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ messages: trimHistory(history), workoutContext: context, mode }),
-      signal: ctl.signal,
-    });
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    const passcode = getStoredPasscode();
+    if (passcode) headers["x-swole-passcode"] = passcode;
+    const res = await fetchImpl("/api/coach", { method: "POST", headers, body, signal: ctl.signal });
     let data: Partial<CoachResponseBody> & { error?: string; code?: string } = {};
     try {
       data = await res.json();
@@ -118,6 +193,9 @@ export async function askCoach(
         message:
           "The AI Coach isn't set up yet. An API key (OpenAI, Anthropic or Gemini) needs to be added to the server's environment, then redeploy. Everything else in Swole keeps working.",
       };
+    }
+    if (res.status === 401 && data.code === "passcode_required") {
+      return { ok: false, kind: "passcode", message: typeof data.error === "string" ? data.error : "This AI Coach needs a passcode." };
     }
     if (!res.ok || typeof data.reply !== "string") {
       return {

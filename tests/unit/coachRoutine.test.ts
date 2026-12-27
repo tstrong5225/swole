@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { firstRep, parseCoachReply, validateRoutine } from "@/lib/coachRoutine";
+import { firstRep, firstSeconds, parseCoachReply, parseTarget, validateRoutine } from "@/lib/coachRoutine";
 
 const good = {
   name: "Comeback",
@@ -72,6 +72,19 @@ describe("parseCoachReply", () => {
   it("handles multiple blocks with stable indexes", () => {
     const segs = parseCoachReply(`${fence(good)}\n${fence(good)}`);
     expect(segs.filter((s) => s.type === "routine").map((s) => (s as { blockIndex: number }).blockIndex)).toEqual([0, 1]);
+  });
+  it("parseTarget separates reps from durations and refuses to guess", () => {
+    expect(parseTarget("8-10")).toEqual({ kind: "reps", n: 8 });
+    expect(parseTarget("5 each side")).toEqual({ kind: "reps", n: 5 });
+    expect(parseTarget("12 reps")).toEqual({ kind: "reps", n: 12 });
+    expect(parseTarget("10 to 12")).toEqual({ kind: "reps", n: 10 });
+    expect(parseTarget("30s")).toEqual({ kind: "seconds", n: 30 });
+    expect(parseTarget("45–60 sec")).toEqual({ kind: "seconds", n: 45 });
+    expect(parseTarget("2 min hold")).toEqual({ kind: "seconds", n: 120 });
+    for (const t of ["AMRAP", "400m", "5 sets", "to failure", "", null]) expect(parseTarget(t)).toBeNull();
+    expect(firstRep("30s")).toBeNull();
+    expect(firstSeconds("30s")).toBe(30);
+    expect(firstSeconds("8-10")).toBeNull();
   });
   it("firstRep", () => {
     expect(firstRep("8-10")).toBe(8);

@@ -13,15 +13,19 @@ export function TemplatesList() {
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ id: string; name: string } | null>(null);
+  const [partial, setPartial] = useState<{ id: string; name: string; unavailable: string[] } | null>(null);
   if (!templates || templates.length === 0) return null;
 
-  async function start(id: string) {
+  async function start(id: string, allowPartial = false) {
     if (busy) return;
     setBusy(id);
     setMsg(null);
     try {
-      const r = await startWorkoutFromRoutine(id);
-      if (!r.ok) setMsg(r.reason === "active" ? "A workout is already in progress." : "That template has no usable exercises.");
+      const r = await startWorkoutFromRoutine(id, undefined, undefined, { allowPartial });
+      if (!r.ok) {
+        if (r.reason === "unavailable") setPartial({ id, name: templates?.find((t) => t.routine.id === id)?.routine.name ?? "this template", unavailable: r.unavailable });
+        else setMsg(r.reason === "active" ? "A workout is already in progress." : "That template has no usable exercises (they were deleted or archived).");
+      }
     } finally {
       setBusy(null);
     }
@@ -73,6 +77,24 @@ export function TemplatesList() {
           </li>
         ))}
       </ul>
+      {partial && (
+        <ConfirmDialog
+          title="Some exercises are unavailable"
+          message={`${partial.unavailable.join(", ")} ${partial.unavailable.length === 1 ? "is" : "are"} archived or deleted and will be left out of ${partial.name}. Start without ${partial.unavailable.length === 1 ? "it" : "them"}?`}
+          onClose={() => setPartial(null)}
+          actions={[
+            { label: "Cancel", onClick: () => setPartial(null) },
+            {
+              label: "Start without them",
+              onClick: () => {
+                const id = partial.id;
+                setPartial(null);
+                void start(id, true);
+              },
+            },
+          ]}
+        />
+      )}
       {confirm && (
         <ConfirmDialog
           title={`Delete ${confirm.name}?`}

@@ -7,6 +7,9 @@ export const BACKUP_VERSION = 1;
 // Note: AI Coach chat threads (coachThread/coachMessage) are intentionally NOT part of backups:
 // they are large, regenerable conversations that may contain personal notes. Saved templates
 // (routine/routineExercise) ARE backed up, including their reps/RIR targets.
+// Consequence: Replace restore ("delete everything on this device") also deletes the local chats and
+// the active-chat pointer, so an old conversation can never be sent alongside restored training data.
+// Merge leaves chats untouched.
 
 /** Every Dexie table that holds user data (the local-only `meta` table is excluded). */
 export const BACKUP_TABLES = [
@@ -279,7 +282,7 @@ function incomingWins(table: BackupTable, existing: Row | undefined, incoming: R
   return incoming.deletedAt !== null && existing.deletedAt === null; // tombstone wins ties
 }
 
-const META_RESET_ON_REPLACE = ["seedVersion", "restTimerEndsAt"];
+const META_RESET_ON_REPLACE = ["seedVersion", "restTimerEndsAt", "coachActiveThread"];
 
 export async function restoreBackup(
   obj: unknown,
@@ -313,8 +316,10 @@ export async function restoreBackup(
   const tableObjs = BACKUP_TABLES.map((t) => database.table(t) as Table<Row, string>);
 
   try {
-    await database.transaction("rw", [...tableObjs, database.meta], async () => {
+    await database.transaction("rw", [...tableObjs, database.coachThread, database.coachMessage, database.meta], async () => {
       if (opts.mode === "replace") {
+        await database.coachThread.clear();
+        await database.coachMessage.clear();
         for (const t of BACKUP_TABLES) {
           await database.table(t).clear();
           await database.table(t).bulkPut(rows[t]);

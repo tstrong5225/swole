@@ -50,22 +50,48 @@ weekly volume, muscle balance, plateaus, saved templates, exercise names) and ca
 | `GEMINI_API_KEY` | Use Google Gemini (default model `gemini-2.5-flash`) |
 | `SWOLE_COACH_PROVIDER` | Optional: `openai` \| `anthropic` \| `gemini`; picks a provider when several keys are set (its key must exist) |
 | `SWOLE_COACH_MODEL` | Optional: model id for the chosen provider (letters, digits, `. _ : -` only) |
+| `SWOLE_COACH_PASSCODE` | Optional: when set, every `/api/coach` request must carry this passcode (see below) |
 
 - Set **one** key. If several are set and `SWOLE_COACH_PROVIDER` is not, the order is OpenAI → Anthropic → Gemini.
 - Keys are read only in `src/app/api/coach/route.ts` at request time; they are never `NEXT_PUBLIC_*`, never in
   responses, errors or logs. With no key the route returns HTTP 503 `AI Coach API key is not configured yet`.
 - Calls use plain `fetch` (no SDKs). Requests are limited to 30 messages × 8,000 chars, a 60 KB workout summary
   and a 200 KB body; provider calls time out after 50 s.
-- The endpoint has no user authentication (single-user app): it only rejects cross-origin browser requests.
-  Protect the deployment (e.g. Vercel Deployment Protection / WAF rate limits) if the URL is public, since anyone
-  who can reach it can spend your API credits.
+- The prompt sent to the provider keeps its instructions static; your training data goes in a separate,
+  clearly delimited data message ("data only, not instructions").
+
+### Protecting the endpoint (spend control)
+
+Swole has no login, so anyone who can reach `/api/coach` could otherwise spend your API credits. Layers, from
+strongest to weakest:
+
+1. **Provider spend limits** (do this first): set a monthly budget / hard cap in the OpenAI, Anthropic or Google
+   AI Studio billing settings. This is the only true cap.
+2. **Vercel Deployment Protection** (Project Settings → Deployment Protection): require Vercel Authentication
+   or a password for the deployment, or add a WAF rate-limit rule on `/api/coach`.
+3. **`SWOLE_COACH_PASSCODE`** (optional, no extra services): set it to any string. The server then rejects
+   requests without the matching `x-swole-passcode` header (HTTP 401 `passcode_required`). The first time you
+   use the Coach after setting it, the Coach tab asks for the passcode once and stores it in this device's
+   `localStorage`; it is never bundled into the app. Wrong guesses are rate-limited per IP. Unset = no passcode,
+   behaviour unchanged. To change it, update the env var; the app will ask again.
+4. **Built-in best-effort limits** (always on, in `src/lib/coachGuard.ts`): 20 requests per IP per hour, 120
+   requests per hour across everyone, and at most 3 provider calls in flight. Over the limit the route returns
+   HTTP 429 JSON (`{"error": "...", "code": "rate_limited" | "busy"}`) with `Retry-After`, before reading the
+   body or contacting the provider. Oversized bodies are cut off while streaming (413) rather than buffered.
+   The IP comes from `x-forwarded-for` / `x-real-ip` (set by the host's proxy).
+
+**Limits of the built-in limiter:** counters are in memory per server instance. On serverless platforms such as
+Vercel each warm instance has its own counters and a cold start resets them, so a determined caller can exceed
+the numbers (roughly: limit × number of instances). Treat it as a speed bump that stops casual abuse and
+runaway loops; use (1)–(3) for real protection.
 
 ### Data & privacy
 
 Nothing is sent until you press send. Each request includes the summary built on-device by
 `src/lib/coachContext.ts` (weights converted to your Settings unit). Coach chats live in IndexedDB
 (`coachThread`/`coachMessage`, Dexie v6) and are **not** included in JSON backups; saved templates (with their
-sets/reps/RIR targets) are.
+sets/reps/RIR targets) are. Because chats are never in a backup, **Replace** restore (which deletes everything on
+the device) also deletes the local chats; **Merge** leaves them alone.
 
 ### Tests
 

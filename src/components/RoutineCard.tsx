@@ -19,6 +19,7 @@ export function RoutineCard({ routine, sourceKey }: { routine: CoachRoutine; sou
   const [note, setNote] = useState<string | null>(null);
   const [activeBlocked, setActiveBlocked] = useState(false);
   const [created, setCreated] = useState<string[]>([]);
+  const [unavailable, setUnavailable] = useState<{ day: number; names: string[] } | null>(null);
 
   // Saved state comes from the DB so it survives reloads and double-taps in other tabs.
   const saved = useLiveQuery(
@@ -47,15 +48,18 @@ export function RoutineCard({ routine, sourceKey }: { routine: CoachRoutine; sou
     }
   }
 
-  async function start(day: number) {
+  async function start(day: number, allowPartial = false) {
     const id = savedByDay.get(`${sourceKey}:d${day}`);
     if (!id || inFlight.current) return;
     inFlight.current = true;
+    setUnavailable(null);
+    setNote(null);
     try {
-      const r = await startWorkoutFromRoutine(id);
+      const r = await startWorkoutFromRoutine(id, undefined, undefined, { allowPartial });
       if (r.ok) router.push("/");
       else if (r.reason === "active") setActiveBlocked(true);
-      else setNote("That template has no usable exercises.");
+      else if (r.reason === "unavailable") setUnavailable({ day, names: r.unavailable });
+      else setNote("That template has no usable exercises (they were deleted or archived).");
     } finally {
       inFlight.current = false;
     }
@@ -122,6 +126,16 @@ export function RoutineCard({ routine, sourceKey }: { routine: CoachRoutine; sou
         <p role="alert" className="mt-2 text-sm text-amber-300">
           A workout is already in progress, so nothing was replaced. <Link href="/" className="underline">Resume it</Link>, or finish/discard it and start this template from the Workout tab.
         </p>
+      )}
+      {unavailable && (
+        <div role="alert" className="mt-2 text-sm text-amber-300">
+          <p>
+            {unavailable.names.join(", ")} {unavailable.names.length === 1 ? "is" : "are"} archived or deleted and would be left out.
+          </p>
+          <button type="button" onClick={() => void start(unavailable.day, true)} className="mt-1 h-11 rounded-xl bg-surface px-3 font-semibold text-fg">
+            Start without {unavailable.names.length === 1 ? "it" : "them"}
+          </button>
+        </div>
       )}
       {note && <p role="alert" className="mt-2 text-sm text-red-400">{note}</p>}
     </div>

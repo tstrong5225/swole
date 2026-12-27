@@ -119,6 +119,16 @@ test("chip -> routine card -> save to templates -> shows in Templates -> start w
   await expect(page.getByRole("region", { name: "Barbell Squat" })).toContainText("Target: 3 × 8-10 · RIR 3");
   await expect(page.getByTestId("superset-header")).toHaveCount(1);
   await expect(page.getByLabel("Set 3 reps").first()).toBeVisible();
+  // Timed hold: created as a duration exercise, so the logger has a seconds field prefilled with 30
+  // and NO reps field (a "30s" target must never turn into 30 reps).
+  const hold = page.getByRole("region", { name: "Playwright Custom Hold" });
+  await expect(hold.getByLabel("Set 1 seconds")).toHaveValue("30");
+  await expect(hold.getByLabel("Set 2 seconds")).toHaveValue("30");
+  await expect(hold.getByLabel("Set 1 reps")).toHaveCount(0);
+  // Rep-based squat got reps (8) from "8-10", not seconds.
+  const squat = page.getByRole("region", { name: "Barbell Squat" });
+  await expect(squat.getByLabel("Set 1 reps")).toHaveValue("8");
+  await expect(squat.getByLabel("Set 1 seconds")).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Set 1 RIR" }).first()).toBeVisible();
 });
 
@@ -186,4 +196,142 @@ test("New Chat starts a fresh thread and old chats are listed", async ({ page })
   await page.getByRole("button", { name: "Chats" }).click();
   await page.getByRole("list", { name: "Saved chats" }).getByRole("button", { name: /^question one/ }).click();
   await expect(page.getByText("First answer")).toBeVisible();
+});
+
+const LONG_REPLY = Array.from({ length: 40 }, (_, i) => `Paragraph ${i + 1}: keep your elbows tucked and brace before every rep.`).join("\n\n") + "\n\nFINAL-LINE-MARKER";
+
+async function expectLastReplyVisible(page: Page) {
+  const last = page.getByText("FINAL-LINE-MARKER");
+  await expect(last).toBeVisible();
+  const lb = (await last.boundingBox())!;
+  const cb = (await page.getByLabel("Message the coach").locator("xpath=ancestor::form").boundingBox())!;
+  expect(lb.y + lb.height).toBeLessThanOrEqual(cb.y + 1); // not hidden behind the composer
+  const topEl = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.textContent ?? "", [lb.x + 10, lb.y + lb.height / 2] as const);
+  expect(topEl).toContain("FINAL-LINE-MARKER"); // hit test: the text itself is the topmost element
+}
+
+test("a long reply ends above the composer (with and without a running rest timer)", async ({ page }) => {
+  await mockCoach(page, LONG_REPLY);
+  await openCoach(page);
+  await page.getByLabel("Message the coach").fill("tips?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expectLastReplyVisible(page);
+
+  // Start a rest timer (persisted in the meta table) and reload.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("swole");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const d = open.result;
+          const tx = d.transaction("meta", "readwrite");
+          tx.objectStore("meta").put({ key: "restTimerEndsAt", value: Date.now() + 10 * 60_000 });
+          tx.oncomplete = () => {
+            d.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+  await page.reload();
+  const timer = page.getByTestId("rest-timer");
+  await expect(timer).toBeVisible();
+  const form = page.getByLabel("Message the coach").locator("xpath=ancestor::form");
+  const tb = (await timer.boundingBox())!;
+  const fb = (await form.boundingBox())!;
+  const nav = (await page.getByRole("navigation", { name: "Main" }).boundingBox())!;
+  expect(fb.y + fb.height).toBeLessThanOrEqual(tb.y + 1); // composer sits ABOVE the timer
+  expect(tb.y + tb.height).toBeLessThanOrEqual(nav.y + 1); // timer sits above the tab bar
+  // Timer controls are hit-testable (not covered by the composer).
+  const skip = (await timer.getByRole("button", { name: "Skip" }).boundingBox())!;
+  const hit = await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.closest("[data-testid=rest-timer]") !== null, [skip.x + skip.width / 2, skip.y + skip.height / 2] as const);
+  expect(hit).toBe(true);
+  await page.getByText("FINAL-LINE-MARKER").scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expectLastReplyVisible(page);
+  const lb = (await page.getByText("FINAL-LINE-MARKER").boundingBox())!;
+  expect(lb.y + lb.height).toBeLessThanOrEqual(tb.y + 1); // and above the timer too
+});
+
+test("late reply for a deleted chat does not recreate it", async ({ page }) => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  await page.route("**/api/coach", async (route) => {
+    await gate;
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ reply: "LATE-REPLY", provider: "openai", model: "m" }) });
+  });
+  await openCoach(page);
+  // Create a second, unrelated chat first so the page has something else to show.
+  await page.getByLabel("Message the coach").fill("doomed question");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("doomed question")).toBeVisible();
+  // Delete it from the chat list while the reply is pending (delete is disabled while pending in this tab,
+  // so do it directly in IndexedDB like a second tab would).
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("swole");
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => {
+          const d = open.result;
+          const tx = d.transaction(["coachThread", "coachMessage"], "readwrite");
+          for (const name of ["coachThread", "coachMessage"]) {
+            const st = tx.objectStore(name);
+            st.getAll().onsuccess = function () {
+              for (const row of this.result as { deletedAt: number | null }[]) st.put({ ...row, deletedAt: Date.now() });
+            };
+          }
+          tx.oncomplete = () => {
+            d.close();
+            resolve();
+          };
+          tx.onerror = () => reject(tx.error);
+        };
+      }),
+  );
+  release();
+  await expect(page.getByText("Coach is thinking…")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("LATE-REPLY")).toHaveCount(0);
+  await page.getByRole("button", { name: "Chats" }).click();
+  await expect(page.getByText("No saved chats yet.")).toBeVisible();
+});
+
+test("passcode required: Coach asks once, stores it locally, and retries", async ({ page }) => {
+  const seen: (string | undefined)[] = [];
+  await page.route("**/api/coach", async (route) => {
+    const pc = route.request().headers()["x-swole-passcode"];
+    seen.push(pc);
+    if (pc !== "sesame") {
+      await route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: "This AI Coach needs a passcode.", code: "passcode_required" }) });
+    } else {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ reply: "Welcome in.", provider: "openai", model: "m" }) });
+    }
+  });
+  await openCoach(page);
+  await page.getByLabel("Message the coach").fill("hi");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("coach-error")).toHaveAttribute("data-kind", "passcode");
+  await page.getByLabel("Coach passcode").fill("sesame");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByText("Welcome in.")).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem("swole.coachPasscode"))).toBe("sesame");
+  // Second message sends the header straight away.
+  await page.getByLabel("Message the coach").fill("again");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("Welcome in.")).toHaveCount(2);
+  expect(seen.at(-1)).toBe("sesame");
+});
+
+test("429 from the server shows its message", async ({ page }) => {
+  await page.route("**/api/coach", (route) =>
+    route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ error: "Too many Coach requests from this device. Please wait a while and try again.", code: "rate_limited" }) }),
+  );
+  await openCoach(page);
+  await page.getByLabel("Message the coach").fill("hi");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(page.getByTestId("coach-error")).toContainText("Too many Coach requests");
+  await expect(page.getByTestId("coach-error")).toHaveAttribute("data-kind", "rate_limited");
 });

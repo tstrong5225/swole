@@ -1,13 +1,16 @@
 import { COACH_NOT_CONFIGURED } from "@/lib/coachProtocol";
 import {
+  buildDataTurns,
   buildSystemPrompt,
   callProvider,
   MAX_BODY_BYTES,
   normalizeTurns,
   pickProvider,
   ProviderError,
+  readBodyLimited,
   validateRequest,
 } from "@/lib/coachServer";
+import { clientIp, coachGuard, PASSCODE_HEADER } from "@/lib/coachGuard";
 
 // Server-only. API keys are read from process.env at request time and never leave this file's
 // call chain: they are not in responses, errors or logs.
@@ -31,15 +34,26 @@ function sameOrigin(req: Request): boolean {
 }
 
 export async function POST(req: Request): Promise<Response> {
+  let release: (() => void) | null = null;
   try {
     if (!sameOrigin(req)) return json({ error: "Cross-origin requests are not allowed." }, 403);
+
+    // Abuse protection first: nothing below (body parsing, provider calls) runs for rejected callers.
+    const gate = coachGuard.check(clientIp(req), process.env.SWOLE_COACH_PASSCODE?.trim() || undefined, req.headers.get(PASSCODE_HEADER));
+    if (!gate.ok) {
+      const res = Response.json({ error: gate.error, code: gate.code }, { status: gate.status, headers: { "Cache-Control": "no-store" } });
+      if (gate.retryAfterSec) res.headers.set("Retry-After", String(gate.retryAfterSec));
+      return res;
+    }
+    release = gate.release;
+
     const provider = pickProvider(process.env);
     if (!provider) return json({ error: COACH_NOT_CONFIGURED, code: "not_configured" }, 503);
 
     const declared = Number(req.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return json({ error: "Request is too large." }, 413);
-    const text = await req.text();
-    if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) return json({ error: "Request is too large." }, 413);
+    const text = await readBodyLimited(req, MAX_BODY_BYTES);
+    if (text === null) return json({ error: "Request is too large." }, 413);
 
     let raw: unknown;
     try {
@@ -50,12 +64,15 @@ export async function POST(req: Request): Promise<Response> {
     const v = validateRequest(raw);
     if (!v.ok) return json({ error: v.error }, v.status);
 
-    const system = buildSystemPrompt(v.body.workoutContext, v.body.mode);
-    const reply = await callProvider(provider, system, normalizeTurns(v.body.messages));
+    const system = buildSystemPrompt(v.body.mode);
+    const turns = [...buildDataTurns(v.body.workoutContext), ...normalizeTurns(v.body.messages)];
+    const reply = await callProvider(provider, system, turns);
     return json({ reply, provider: provider.id, model: provider.model });
   } catch (e) {
     if (e instanceof ProviderError) return json({ error: e.publicMessage }, e.status);
     console.error("[coach] unexpected error");
     return json({ error: "AI Coach failed unexpectedly. Please try again." }, 500);
+  } finally {
+    release?.();
   }
 }

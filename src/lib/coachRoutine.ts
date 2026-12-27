@@ -132,8 +132,34 @@ export function parseCoachReply(text: string): Segment[] {
   return out.filter((s) => s.type !== "text" || s.text.trim() !== "");
 }
 
-/** Parse the first leading integer of a reps target ("8-10" -> 8), or null. */
+export type RepTarget = { kind: "reps"; n: number } | { kind: "seconds"; n: number };
+
+const REPS_RE = /^(\d{1,3})(?:\s*(?:-|to)\s*\d{1,3})?(?:\s*(?:reps?|each(?:\s+(?:side|leg|arm))?|per\s+(?:side|leg|arm)))?$/i;
+const SECONDS_RE = /^(\d{1,4})(?:\s*(?:-|to)\s*\d{1,4})?\s*(s|secs?|seconds?|mins?|minutes?)\b/i;
+
+/**
+ * Interpret a free-form target. Only a CLEAR prescription yields a value: "8-10", "5 each side" are
+ * reps (lower bound); "30s", "45-60 sec", "2 min hold" are seconds (lower bound). "AMRAP", "400m",
+ * "to failure" or anything else is null, so nothing is guessed into a logging field.
+ */
+export function parseTarget(target: string | null): RepTarget | null {
+  const t = target?.trim().replace(/\s*[–—]\s*/g, "-") ?? "";
+  if (!t) return null;
+  const secs = t.match(SECONDS_RE);
+  if (secs) return { kind: "seconds", n: parseInt(secs[1], 10) * (/^m/i.test(secs[2]) ? 60 : 1) };
+  const reps = t.match(REPS_RE);
+  if (reps) return { kind: "reps", n: parseInt(reps[1], 10) };
+  return null;
+}
+
+/** Reps for a clear rep prescription ("8-10" -> 8), else null (durations and free text are not reps). */
 export function firstRep(reps: string | null): number | null {
-  const m = reps?.match(/\d+/);
-  return m ? parseInt(m[0], 10) : null;
+  const t = parseTarget(reps);
+  return t?.kind === "reps" ? t.n : null;
+}
+
+/** Seconds for a clear duration prescription ("30s" -> 30, "2 min" -> 120), else null. */
+export function firstSeconds(target: string | null): number | null {
+  const t = parseTarget(target);
+  return t?.kind === "seconds" ? t.n : null;
 }

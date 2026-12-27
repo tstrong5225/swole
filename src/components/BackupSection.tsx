@@ -111,6 +111,7 @@ export function BackupSection() {
       <p data-testid="last-backup" className="mt-1 text-sm text-muted">
         Last backup: {last === undefined ? "…" : last ? new Date(last).toLocaleString() : "never"}
       </p>
+      <p className="mt-1 text-xs text-muted">Backups include workouts, templates and settings. AI Coach chats are not included.</p>
       <div className="mt-3 flex flex-col gap-2">
         <button type="button" disabled={busy} onClick={() => void exportJson()} className={btn}>
           Export backup (JSON)
@@ -173,7 +174,7 @@ export function BackupSection() {
                 <span className="font-semibold">{m === "replace" ? "Replace (default)" : "Merge"}</span>
                 <span className="block text-sm">
                   {m === "replace"
-                    ? "Delete everything on this device and use the backup."
+                    ? "Delete everything on this device (including AI Coach chats, which backups never contain) and use the backup."
                     : "Keep both; the newer version of each item wins."}
                 </span>
               </button>
@@ -181,7 +182,7 @@ export function BackupSection() {
           </div>
           {mode === "replace" && (
             <p role="alert" className="mt-3 text-sm font-semibold text-red-400">
-              Warning: all current data on this device will be replaced by the backup. This cannot be undone.
+              Warning: all current data on this device will be replaced by the backup, and all AI Coach chats on this device will be deleted. This cannot be undone.
             </p>
           )}
           <div className="mt-4 flex flex-col gap-2">

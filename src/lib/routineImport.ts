@@ -1,6 +1,6 @@
 import { db, newRow, type SwoleDB } from "./db";
 import { normalizeName } from "./exercises";
-import type { CoachRoutine, CoachRoutineExercise } from "./coachRoutine";
+import { parseTarget, type CoachRoutine, type CoachRoutineExercise } from "./coachRoutine";
 import type { Equipment, Exercise, Muscle, Routine, RoutineExercise } from "./types";
 
 /** Common names an AI (or a person) uses -> the seeded library's actual name. Verified in tests. */
@@ -76,10 +76,16 @@ const EQUIPMENT_ALIASES: Record<string, string> = {
 
 const alive = <T extends { deletedAt: number | null }>(r: T) => r.deletedAt === null;
 
-/** Lowercase, punctuation -> space, simple plural folding; used as a looser second pass. */
+const own = (table: Record<string, string>, key: string): string | undefined =>
+  Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
+
+/**
+ * Lowercase, Unicode-aware: letters and numbers of ANY script are kept (so "深蹲" and "卧推" stay
+ * different), everything else becomes a space, plus simple English plural folding. Empty = unusable.
+ */
 function looseKey(name: string): string {
-  return normalizeName(name)
-    .replace(/[^a-z0-9]+/g, " ")
+  return normalizeName(name.normalize("NFKC"))
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .split(" ")
     .map((w) => (w.length > 3 && w.endsWith("s") && !w.endsWith("ss") ? w.slice(0, -1) : w))
@@ -92,63 +98,58 @@ export interface ExerciseIndex {
 }
 
 /**
- * Build a matcher over live (non-deleted) exercises. Order of attempts, first unique hit wins:
- * exact normalized name -> user alias table -> built-in alias -> loose (punctuation/plural) ->
- * same word set -> unique "<name> - <variant>" prefix. Never guesses between several candidates.
+ * Build a matcher over live (non-deleted, non-archived) exercises. Order of attempts, first UNIQUE
+ * hit wins: exact normalized name -> user alias -> built-in alias -> loose (punctuation/plural) ->
+ * same word set -> unique "<name> - <variant>" prefix. When a step has several candidates the match
+ * is ambiguous and the result is null (the importer then creates a custom exercise) - it never
+ * picks one arbitrarily. Archived exercises are never matched automatically.
  */
 export function buildExerciseIndex(
   exercises: Exercise[],
   aliases: { exerciseId: string; alias: string }[] = [],
 ): ExerciseIndex {
-  const live = exercises.filter(alive);
-  // Prefer non-archived and user-owned rows when two rows share a key.
-  const rank = (e: Exercise) => (e.archived ? 2 : 0) + (e.source === "seed" ? 1 : 0);
-  const sorted = [...live].sort((a, b) => rank(a) - rank(b));
+  const sorted = exercises.filter((e) => alive(e) && !e.archived);
   const byId = new Map(sorted.map((e) => [e.id, e]));
-  const exact = new Map<string, Exercise>();
-  const loose = new Map<string, Exercise[]>();
-  const tokens = new Map<string, Exercise[]>();
-  for (const e of sorted) {
-    const k = normalizeName(e.name);
-    if (!exact.has(k)) exact.set(k, e);
-    const lk = looseKey(e.name);
-    loose.set(lk, [...(loose.get(lk) ?? []), e]);
-    const tk = tokenKey(e.name);
-    tokens.set(tk, [...(tokens.get(tk) ?? []), e]);
-  }
-  const userAlias = new Map<string, Exercise>();
+  const group = (keyOf: (n: string) => string) => {
+    const m = new Map<string, Exercise[]>();
+    for (const e of sorted) {
+      const k = keyOf(e.name);
+      if (k) m.set(k, [...(m.get(k) ?? []), e]);
+    }
+    return m;
+  };
+  const exact = group(normalizeName);
+  const loose = group(looseKey);
+  const tokens = group(tokenKey);
+  const userAlias = new Map<string, Exercise[]>();
   for (const a of aliases) {
     const e = byId.get(a.exerciseId);
-    if (e) userAlias.set(normalizeName(a.alias), e);
+    const k = normalizeName(a.alias);
+    if (e && k) userAlias.set(k, [...(userAlias.get(k) ?? []).filter((x) => x.id !== e.id), e]);
   }
   const unique = (list: Exercise[] | undefined) => (list && list.length === 1 ? list[0] : null);
-  // Archived exercises are only a fallback: prefer a live, non-archived candidate.
-  const preferActive = (list: Exercise[] | undefined) => {
-    if (!list?.length) return null;
-    const active = list.filter((e) => !e.archived);
-    return unique(active.length ? active : list) ?? active[0] ?? null;
-  };
 
   return {
     match(name: string): Exercise | null {
       const k = normalizeName(name);
       if (!k) return null;
-      const hit = exact.get(k);
-      if (hit) return hit;
-      const ua = userAlias.get(k);
-      if (ua) return ua;
-      const builtin = NAME_ALIASES[k];
+      // A name that is ambiguous at a step stops the search: later, looser steps must not
+      // "rescue" it into an arbitrary pick.
+      for (const list of [exact.get(k), userAlias.get(k)]) {
+        if (list?.length) return unique(list);
+      }
+      const builtin = own(NAME_ALIASES, k);
       if (builtin) {
-        const b = exact.get(normalizeName(builtin));
+        const b = unique(exact.get(normalizeName(builtin)));
         if (b) return b;
       }
       const lk = looseKey(name);
-      const l = preferActive(loose.get(lk));
-      if (l) return l;
-      const t = preferActive(tokens.get(tokenKey(name)));
-      if (t) return t;
-      const prefix = sorted.filter((e) => !e.archived && normalizeName(e.name).startsWith(`${k} - `));
-      return unique(prefix);
+      if (!lk) return null; // nothing but punctuation/symbols
+      const l = loose.get(lk);
+      if (l?.length) return unique(l);
+      const t = tokens.get(tokenKey(name));
+      if (t?.length) return unique(t);
+      return unique(sorted.filter((e) => normalizeName(e.name).startsWith(`${k} - `)));
     },
   };
 }
@@ -202,13 +203,13 @@ export async function saveRoutineToTemplates(
       const findEquipment = (name: string): Equipment | null => {
         const k = normalizeName(name);
         if (!k) return null;
-        const t = EQUIPMENT_ALIASES[k] ?? k;
+        const t = own(EQUIPMENT_ALIASES, k) ?? k;
         return equipment.find((e) => normalizeName(e.name) === t) ?? null;
       };
       const findMuscle = (name: string): Muscle | null => {
         const k = normalizeName(name);
         if (!k) return null;
-        const t = MUSCLE_ALIASES[k] ?? k;
+        const t = own(MUSCLE_ALIASES, k) ?? k;
         return muscles.find((m) => normalizeName(m.name) === t) ?? null;
       };
 
@@ -226,7 +227,8 @@ export async function saveRoutineToTemplates(
         const row = newRow<Omit<Exercise, "id" | "userId" | "createdAt" | "updatedAt" | "deletedAt">>(
           {
             name: e.name.trim().replace(/\s+/g, " "),
-            type: eq?.name === "Body Only" ? "bodyweight_reps" : "weight_reps",
+            // A clear duration target ("30s") makes a timed exercise; the logger then records seconds.
+            type: parseTarget(e.reps)?.kind === "seconds" ? "duration" : eq?.name === "Body Only" ? "bodyweight_reps" : "weight_reps",
             category: "strength",
             level: null,
             force: null,

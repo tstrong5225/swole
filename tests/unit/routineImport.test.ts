@@ -1,9 +1,10 @@
 import "fake-indexeddb/auto";
 import { describe, expect, it } from "vitest";
 import { validateRoutine, type CoachRoutine } from "@/lib/coachRoutine";
+import { newRow } from "@/lib/db";
 import { buildExerciseIndex, NAME_ALIASES, saveRoutineToTemplates } from "@/lib/routineImport";
 import { listTemplates } from "@/lib/templates";
-import { addWorkout, BENCH, freshDb, REAL_SEED, SQUAT } from "./helpers-coach";
+import { addExercise, addWorkout, BENCH, exId, freshDb, REAL_SEED, SQUAT } from "./helpers-coach";
 import { getActiveWorkout, startWorkout, startWorkoutFromRoutine } from "@/lib/workouts";
 import type { Exercise } from "@/lib/types";
 
@@ -33,7 +34,7 @@ describe("exercise matching", () => {
     const names = new Set(REAL_SEED.exercises.map((e) => e.name));
     for (const [k, v] of Object.entries(NAME_ALIASES)) expect(names.has(v), `${k} -> ${v}`).toBe(true);
   });
-  it("matches case/space/plural/alias/prefix and refuses ambiguity", async () => {
+  it("matches case/space/plural/alias/prefix", async () => {
     const db = await freshDb();
     const idx = buildExerciseIndex(await db.exercise.toArray());
     expect(idx.match("  barbell   SQUAT")?.name).toBe(SQUAT);
@@ -43,13 +44,48 @@ describe("exercise matching", () => {
     expect(idx.match("Totally Made Up Move")).toBeNull();
     expect(idx.match("")).toBeNull();
   });
-  it("uses user aliases and ignores deleted/archived-first", () => {
+  it("uses user aliases and never matches deleted exercises", () => {
     const base = { type: "weight_reps", category: "", level: null, force: null, mechanic: null, equipmentId: null, primaryMuscleIds: [], secondaryMuscleIds: [], instructions: [], source: "custom", seedId: null, userModified: true, formVideoUrl: null, formImageUrl: null, trackRir: false, userId: "local", createdAt: 1, updatedAt: 1 };
     const a = { ...base, id: "a", name: "Hack Thing", archived: false, deletedAt: null } as unknown as Exercise;
     const b = { ...base, id: "b", name: "Gone", archived: false, deletedAt: 5 } as unknown as Exercise;
     const idx = buildExerciseIndex([a, b], [{ exerciseId: "a", alias: "My Hack" }]);
     expect(idx.match("my hack")?.id).toBe("a");
     expect(idx.match("gone")).toBeNull();
+  });
+
+  const mk = (id: string, name: string, extra: Partial<Exercise> = {}) =>
+    ({ type: "weight_reps", category: "", level: null, force: null, mechanic: null, equipmentId: null, primaryMuscleIds: [], secondaryMuscleIds: [], instructions: [], source: "custom", seedId: null, userModified: true, formVideoUrl: null, formImageUrl: null, trackRir: false, userId: "local", createdAt: 1, updatedAt: 1, archived: false, deletedAt: null, id, name, ...extra }) as unknown as Exercise;
+
+  it("keeps non-Latin names distinct: a custom 深蹲 is NOT chosen for 卧推 (finding 3)", () => {
+    const idx = buildExerciseIndex([mk("squat", "深蹲")]);
+    expect(idx.match("深蹲")?.id).toBe("squat");
+    expect(idx.match("卧推")).toBeNull();
+    expect(idx.match("?!")).toBeNull(); // punctuation-only has no usable key
+    expect(idx.match("  ")).toBeNull();
+  });
+
+  it("refuses an ambiguous loose match instead of picking the first (finding 3)", () => {
+    const idx = buildExerciseIndex([mk("1", "A-B"), mk("2", "A B")]);
+    expect(idx.match("A/B")).toBeNull(); // two active candidates for the same loose key
+    expect(idx.match("a-b")?.id).toBe("1"); // exact still resolves
+    expect(idx.match("A B")?.id).toBe("2");
+    // an alias that points at two different exercises is ambiguous too
+    const idx2 = buildExerciseIndex([mk("1", "One"), mk("2", "Two")], [{ exerciseId: "1", alias: "x" }, { exerciseId: "2", alias: "X" }]);
+    expect(idx2.match("x")).toBeNull();
+  });
+
+  it("alias lookups use own properties only: 'constructor' / '__proto__' do not throw (finding 3)", () => {
+    const idx = buildExerciseIndex([mk("1", "Real")]);
+    for (const n of ["constructor", "__proto__", "toString", "hasOwnProperty"]) expect(() => idx.match(n)).not.toThrow();
+    expect(idx.match("constructor")).toBeNull();
+  });
+
+  it("never auto-matches archived exercises, even by exact name (finding 11)", () => {
+    const idx = buildExerciseIndex([mk("old", "Cable Fly Special", { archived: true }), mk("new", "Other Move")]);
+    expect(idx.match("Cable Fly Special")).toBeNull();
+    expect(idx.match("cable fly specials")).toBeNull();
+    const both = buildExerciseIndex([mk("old", "Cable Fly Special", { archived: true }), mk("new", "Cable Fly Special")]);
+    expect(both.match("Cable Fly Special")?.id).toBe("new");
   });
 });
 
@@ -107,6 +143,156 @@ describe("saveRoutineToTemplates", () => {
   });
 });
 
+describe("import edge cases against a real library", () => {
+  const one = (name: string, extra: Record<string, unknown> = {}): CoachRoutine => {
+    const r = validateRoutine({ name: "R", notes: "", days: [{ name: "D", exercises: [{ name, equipment: "Other", muscleGroup: "Core", sets: 2, reps: "8", targetRir: null, supersetGroup: null, notes: "", ...extra }] }] });
+    if (!r.ok) throw new Error(r.reason);
+    return r.routine;
+  };
+
+  it("a custom 深蹲 does not capture 卧推; each import gets its own exercise and template row (finding 3)", async () => {
+    const db = await freshDb();
+    const squat = await addExercise(db, "深蹲");
+    const res = await saveRoutineToTemplates(one("卧推"), "k", db);
+    expect(res.created).toEqual(["卧推"]);
+    expect(res.matched).toEqual([]);
+    const re = (await db.routineExercise.toArray())[0];
+    expect(re.exerciseId).not.toBe(squat);
+    expect((await db.exercise.get(re.exerciseId))!.name).toBe("卧推");
+    // and the exact name does match the existing one
+    const again = await saveRoutineToTemplates(one("深蹲"), "k2", db);
+    expect(again.matched).toEqual(["深蹲"]);
+  });
+
+  it("an ambiguous name creates a custom exercise rather than silently linking one of them", async () => {
+    const db = await freshDb();
+    const a = await addExercise(db, "Cable A-B");
+    const b = await addExercise(db, "Cable A B");
+    const res = await saveRoutineToTemplates(one("Cable A/B"), "k", db);
+    expect(res.created).toEqual(["Cable A/B"]);
+    const re = (await db.routineExercise.toArray())[0];
+    expect([a, b]).not.toContain(re.exerciseId);
+  });
+
+  it("an archived exercise with the exact name is not reused; a fresh custom one is created (finding 11)", async () => {
+    const db = await freshDb();
+    const archived = await addExercise(db, "Sled Drag Thing", "weight_reps", { archived: true });
+    const res = await saveRoutineToTemplates(one("Sled Drag Thing"), "k", db);
+    expect(res.created).toEqual(["Sled Drag Thing"]);
+    expect(res.matched).toEqual([]);
+    const re = (await db.routineExercise.toArray())[0];
+    expect(re.exerciseId).not.toBe(archived);
+    expect((await db.exercise.get(re.exerciseId))!.archived).toBe(false);
+  });
+
+  it("'constructor' as an exercise name, equipment or muscle imports without throwing", async () => {
+    const db = await freshDb();
+    const res = await saveRoutineToTemplates(one("constructor", { equipment: "constructor", muscleGroup: "__proto__" }), "k", db);
+    expect(res.created).toEqual(["constructor"]);
+  });
+});
+
+describe("timed holds (finding 4)", () => {
+  it("a '30s' target creates a DURATION exercise and starting it fills the seconds field, not reps", async () => {
+    const db = await freshDb();
+    const r = validateRoutine({ name: "H", notes: "", days: [{ name: "D", exercises: [
+      { name: "Hollow Hold Z", equipment: "Other", muscleGroup: "Core", sets: 3, reps: "30s", targetRir: null, supersetGroup: null, notes: "" },
+      { name: "Plank Z", equipment: "Body Only", muscleGroup: "Core", sets: 2, reps: "45-60 sec", targetRir: null, supersetGroup: null, notes: "" },
+      { name: "Carry Z", equipment: "Dumbbell", muscleGroup: "Core", sets: 2, reps: "2 min", targetRir: null, supersetGroup: null, notes: "" },
+      { name: "Curl Z", equipment: "Dumbbell", muscleGroup: "Biceps", sets: 2, reps: "10-12", targetRir: null, supersetGroup: null, notes: "" },
+      { name: "Burnout Z", equipment: "Dumbbell", muscleGroup: "Biceps", sets: 1, reps: "AMRAP", targetRir: null, supersetGroup: null, notes: "" },
+    ] }] });
+    if (!r.ok) throw new Error(r.reason);
+    const { routineIds } = await saveRoutineToTemplates(r.routine, "k", db);
+    const type = async (n: string) => (await db.exercise.where("name").equals(n).first())!.type;
+    expect(await type("Hollow Hold Z")).toBe("duration");
+    expect(await type("Plank Z")).toBe("duration");
+    expect(await type("Curl Z")).toBe("weight_reps");
+
+    const started = await startWorkoutFromRoutine(routineIds[0], db);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const wes = (await db.workoutExercise.where("workoutId").equals(started.workout.id).toArray()).sort((a, b) => a.order - b.order);
+    const setsOf = async (i: number) => (await db.workoutSet.where("workoutExerciseId").equals(wes[i].id).toArray()).sort((a, b) => a.order - b.order);
+    const hold = await setsOf(0);
+    expect(hold).toHaveLength(3);
+    expect(hold.map((s) => [s.seconds, s.reps])).toEqual([[30, null], [30, null], [30, null]]);
+    expect((await setsOf(1)).map((s) => [s.seconds, s.reps])).toEqual([[45, null], [45, null]]);
+    expect((await setsOf(2)).map((s) => [s.seconds, s.reps])).toEqual([[120, null], [120, null]]); // not an exercise-type mismatch: "2 min" is seconds
+    expect((await setsOf(3)).map((s) => [s.seconds, s.reps])).toEqual([[null, 10], [null, 10]]);
+    expect((await setsOf(4)).map((s) => [s.seconds, s.reps])).toEqual([[null, null]]); // AMRAP prefills nothing
+  });
+
+  it("a duration target on a rep-based existing exercise does NOT become reps", async () => {
+    const db = await freshDb();
+    const r = validateRoutine({ name: "H", notes: "", days: [{ name: "D", exercises: [{ name: SQUAT, sets: 2, reps: "30s", targetRir: null, supersetGroup: null }] }] });
+    if (!r.ok) throw new Error(r.reason);
+    const { routineIds } = await saveRoutineToTemplates(r.routine, "k", db);
+    const s = await startWorkoutFromRoutine(routineIds[0], db);
+    if (!s.ok) throw new Error("start failed");
+    const we = (await db.workoutExercise.where("workoutId").equals(s.workout.id).toArray())[0];
+    const sets = await db.workoutSet.where("workoutExerciseId").equals(we.id).toArray();
+    expect(sets.map((x) => x.reps)).toEqual([null, null]);
+  });
+});
+
+describe("starting with unavailable exercises (finding 11)", () => {
+  async function templateWith(db: Awaited<ReturnType<typeof freshDb>>, rows: { id: string; group?: number | null }[]) {
+    const rid = crypto.randomUUID();
+    await db.routine.add(newRow({ id: rid, name: "T", notes: "", sourceKey: null }));
+    for (const [i, r] of rows.entries()) {
+      await db.routineExercise.add(newRow({ routineId: rid, exerciseId: r.id, order: i, supersetGroup: r.group ?? null, targetSets: 2, targetReps: "8", targetRir: null, notes: "" }));
+    }
+    return rid;
+  }
+
+  it("archived-only template: nothing starts", async () => {
+    const db = await freshDb();
+    const ex = await addExercise(db, "Arch Only", "weight_reps", { archived: true });
+    const rid = await templateWith(db, [{ id: ex }]);
+    expect(await startWorkoutFromRoutine(rid, db)).toMatchObject({ ok: false, reason: "empty", unavailable: ["Arch Only"] });
+    expect(await db.workout.count()).toBe(0);
+  });
+
+  it("deleted-only template: nothing starts", async () => {
+    const db = await freshDb();
+    const ex = await addExercise(db, "Del Only", "weight_reps", { deleted: true });
+    const rid = await templateWith(db, [{ id: ex }]);
+    expect(await startWorkoutFromRoutine(rid, db)).toMatchObject({ ok: false, reason: "empty" });
+    expect(await db.workout.count()).toBe(0);
+  });
+
+  it("a partial plan asks first (no workout created), then starts without the unavailable items on request", async () => {
+    const db = await freshDb();
+    const arch = await addExercise(db, "Arch One", "weight_reps", { archived: true });
+    const del = await addExercise(db, "Del One", "weight_reps", { deleted: true });
+    const squat = await exId(db, SQUAT);
+    const rid = await templateWith(db, [{ id: squat }, { id: arch }, { id: del }]);
+    const ask = await startWorkoutFromRoutine(rid, db);
+    expect(ask).toMatchObject({ ok: false, reason: "unavailable", unavailable: ["Arch One", "Del One"] });
+    expect(await db.workout.count()).toBe(0);
+    const go = await startWorkoutFromRoutine(rid, db, Date.now(), { allowPartial: true });
+    expect(go.ok).toBe(true);
+    if (!go.ok) return;
+    expect(go.skipped).toEqual(["Arch One", "Del One"]);
+    const wes = await db.workoutExercise.where("workoutId").equals(go.workout.id).toArray();
+    expect(wes.map((w) => w.exerciseId)).toEqual([squat]);
+  });
+
+  it("a broken superset (one member archived) is dissolved, not left dangling", async () => {
+    const db = await freshDb();
+    const arch = await addExercise(db, "Arch Pair", "weight_reps", { archived: true });
+    const rid = await templateWith(db, [{ id: await exId(db, SQUAT), group: 1 }, { id: arch, group: 1 }, { id: await exId(db, BENCH), group: 2 }, { id: await exId(db, "Pushups"), group: 2 }]);
+    const go = await startWorkoutFromRoutine(rid, db, Date.now(), { allowPartial: true });
+    if (!go.ok) throw new Error("start failed");
+    const wes = (await db.workoutExercise.where("workoutId").equals(go.workout.id).toArray()).sort((a, b) => a.order - b.order);
+    expect(wes).toHaveLength(3);
+    expect(wes[0].supersetGroup).toBeNull(); // lone survivor of group 1
+    expect(wes[1].supersetGroup).not.toBeNull();
+    expect(wes[1].supersetGroup).toBe(wes[2].supersetGroup);
+  });
+});
+
 describe("startWorkoutFromRoutine", () => {
   it("creates workout with targets, remapped supersets, prefilled set counts and RIR tracking", async () => {
     const db = await freshDb();
@@ -143,8 +329,12 @@ describe("startWorkoutFromRoutine", () => {
     expect(await db.workout.count()).toBe(1);
   });
 
-  it("not_found for missing/deleted templates", async () => {
+  it("not_found for missing AND soft-deleted templates", async () => {
     const db = await freshDb();
     expect(await startWorkoutFromRoutine("nope", db)).toMatchObject({ ok: false, reason: "not_found" });
+    const { routineIds } = await saveRoutineToTemplates(routine(), "k", db);
+    await db.routine.update(routineIds[0], { deletedAt: 5 });
+    expect(await startWorkoutFromRoutine(routineIds[0], db)).toMatchObject({ ok: false, reason: "not_found" });
+    expect(await db.workout.count()).toBe(0);
   });
 });

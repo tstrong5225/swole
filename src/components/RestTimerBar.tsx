@@ -32,7 +32,17 @@ export function RestTimerBar() {
     void clearRestEndsAtIf(endsAt);
   }, [finished, endsAt]);
 
-  if (endsAt == null || finished) return null;
+  const visible = endsAt != null && !finished;
+  // Publish the bar's height so other fixed bars (the Coach composer) can stack above it.
+  useEffect(() => {
+    if (!visible) return;
+    document.documentElement.style.setProperty("--rest-h", "calc(4rem + 1px)");
+    return () => {
+      document.documentElement.style.removeProperty("--rest-h");
+    };
+  }, [visible]);
+
+  if (!visible) return null;
   const change = (s: number) => void adjustRestEndsAt(s);
   return (
     <div
