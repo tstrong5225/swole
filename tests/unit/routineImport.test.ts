@@ -338,3 +338,96 @@ describe("startWorkoutFromRoutine", () => {
     expect(await db.workout.count()).toBe(0);
   });
 });
+
+describe("target compatibility on every reuse path (H) and unique variants (I)", () => {
+  const day = (name: string, reps: string) => ({ name, exercises: [{ name: "New Hold", equipment: "Other", muscleGroup: "Core", sets: 2, reps, targetRir: null, supersetGroup: null, notes: "" }] });
+  async function startedSets(db: Awaited<ReturnType<typeof freshDb>>, routineId: string) {
+    const s = await startWorkoutFromRoutine(routineId, db);
+    if (!s.ok) throw new Error("start failed");
+    const we = (await db.workoutExercise.where("workoutId").equals(s.workout.id).toArray())[0];
+    const sets = await db.workoutSet.where("workoutExerciseId").equals(we.id).toArray();
+    await db.workout.update(s.workout.id, { endedAt: Date.now() }); // finish so the next day can start
+    return { we, sets };
+  }
+  async function twoDays(first: string, second: string) {
+    const db = await freshDb();
+    const r = validateRoutine({ name: "R", notes: "", days: [day("A", first), day("B", second)] });
+    if (!r.ok) throw new Error(r.reason);
+    const { routineIds } = await saveRoutineToTemplates(r.routine, "k", db);
+    return { db, routineIds };
+  }
+
+  it("reps then seconds for the same new name: day two still logs 30 seconds", async () => {
+    const { db, routineIds } = await twoDays("12", "30s");
+    const a = await startedSets(db, routineIds[0]);
+    const b = await startedSets(db, routineIds[1]);
+    expect(a.sets.map((s) => [s.reps, s.seconds])).toEqual([[12, null], [12, null]]);
+    expect(b.sets.map((s) => [s.reps, s.seconds])).toEqual([[null, 30], [null, 30]]);
+    expect(a.we.exerciseId).not.toBe(b.we.exerciseId);
+    expect((await db.exercise.get(b.we.exerciseId))!.type).toBe("duration");
+  });
+
+  it("seconds then reps for the same new name: day two still logs 12 reps", async () => {
+    const { db, routineIds } = await twoDays("30s", "12");
+    const a = await startedSets(db, routineIds[0]);
+    const b = await startedSets(db, routineIds[1]);
+    expect(a.sets.map((s) => [s.reps, s.seconds])).toEqual([[null, 30], [null, 30]]);
+    expect(b.sets.map((s) => [s.reps, s.seconds])).toEqual([[12, null], [12, null]]);
+    expect((await db.exercise.get(b.we.exerciseId))!.type).not.toBe("duration");
+  });
+
+  it("same-kind targets still share one exercise", async () => {
+    const { db, routineIds } = await twoDays("30s", "45s");
+    const a = await startedSets(db, routineIds[0]);
+    const b = await startedSets(db, routineIds[1]);
+    expect(a.we.exerciseId).toBe(b.we.exerciseId);
+    expect(await db.exercise.filter((e) => e.name.startsWith("New Hold")).count()).toBe(1);
+  });
+
+  it("cached variant: 'Plank' at 12 reps after 'Plank (timed)' keeps the plain Plank, both orders", async () => {
+    for (const order of [["30s", "12"], ["12", "30s"]]) {
+      const db = await freshDb();
+      const mk = (reps: string) => ({ name: "D" + reps, exercises: [{ name: "Plank", equipment: "Body Only", muscleGroup: "Core", sets: 2, reps, targetRir: null, supersetGroup: null, notes: "" }] });
+      const r = validateRoutine({ name: "R", notes: "", days: order.map(mk) });
+      if (!r.ok) throw new Error(r.reason);
+      const { routineIds } = await saveRoutineToTemplates(r.routine, "k", db);
+      const out: Awaited<ReturnType<typeof startedSets>>[] = [];
+      for (const id of routineIds) out.push(await startedSets(db, id));
+      order.forEach((t, i) => {
+        const secs = t.endsWith("s");
+        expect(out[i].sets.map((s) => [s.reps, s.seconds])).toEqual(secs ? [[null, 30], [null, 30]] : [[12, null], [12, null]]);
+      });
+    }
+  });
+
+  it("duplicate live 'Plank (timed)' rows are ambiguous: neither is linked, a fresh uniquely-named variant is used", async () => {
+    const db = await freshDb();
+    const aa = await addExercise(db, "Plank (timed)", "duration");
+    const zz = await addExercise(db, "Plank (timed)", "duration");
+    const r = validateRoutine({ name: "R", notes: "", days: [{ name: "D", exercises: [
+      { name: "Plank", equipment: "Body Only", muscleGroup: "Core", sets: 2, reps: "30s", targetRir: null, supersetGroup: null, notes: "" },
+      { name: "Plank", equipment: "Body Only", muscleGroup: "Core", sets: 1, reps: "45s", targetRir: null, supersetGroup: null, notes: "" },
+    ] }] });
+    if (!r.ok) throw new Error(r.reason);
+    const res = await saveRoutineToTemplates(r.routine, "k", db);
+    const rows = await db.routineExercise.toArray();
+    expect(rows).toHaveLength(2);
+    expect([aa, zz]).not.toContain(rows[0].exerciseId);
+    expect(rows[0].exerciseId).toBe(rows[1].exerciseId); // reused within the import
+    expect((await db.exercise.get(rows[0].exerciseId))!.type).toBe("duration");
+    expect(res.created).toEqual(["Plank (timed) 2"]);
+    const s = await startedSets(db, res.routineIds[0]);
+    expect(s.sets.map((x) => x.seconds)).toEqual([30, 30]);
+  });
+
+  it("a same-named non-duration 'Plank (timed)' is not a compatible candidate", async () => {
+    const db = await freshDb();
+    const wrong = await addExercise(db, "Plank (timed)", "weight_reps");
+    const r = validateRoutine({ name: "R", notes: "", days: [{ name: "D", exercises: [{ name: "Plank", equipment: "Body Only", muscleGroup: "Core", sets: 2, reps: "30s", targetRir: null, supersetGroup: null, notes: "" }] }] });
+    if (!r.ok) throw new Error(r.reason);
+    await saveRoutineToTemplates(r.routine, "k", db);
+    const re = (await db.routineExercise.toArray())[0];
+    expect(re.exerciseId).not.toBe(wrong);
+    expect((await db.exercise.get(re.exerciseId))!.type).toBe("duration");
+  });
+});

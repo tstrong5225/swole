@@ -170,6 +170,10 @@ export function clearPasscode(): void {
  * ASCII header value. The server decodes it. Plain ASCII without "%" is unchanged.
  */
 export const encodePasscodeHeader = (v: string): string => encodeURIComponent(v);
+/** Longest encoded passcode header we will send; anything bigger risks a 431 from the host. */
+export const MAX_PASSCODE_HEADER = 512;
+export const passcodeTooLong = (v: string): boolean => encodePasscodeHeader(v).length > MAX_PASSCODE_HEADER;
+const PASSCODE_TOO_LONG_MESSAGE = "That passcode is too long. Enter a shorter one.";
 
 /** Build the exact request body, guaranteed to be within the server's byte limit (or null). */
 export function buildRequestBody(history: Turn[], context: CoachContext, mode: CoachMode): string | null {
@@ -199,6 +203,12 @@ export async function askCoach(
   try {
     const headers: Record<string, string> = { "content-type": "application/json" };
     const passcode = candidatePasscode || getStoredPasscode();
+    if (passcode && passcodeTooLong(passcode)) {
+      // Never send it: an oversized header is rejected by the host (431) before the app sees it.
+      if (candidatePasscode) candidatePasscode = "";
+      else storePasscode("");
+      return { ok: false, kind: "passcode", message: PASSCODE_TOO_LONG_MESSAGE };
+    }
     if (passcode) headers["x-swole-passcode"] = encodePasscodeHeader(passcode);
     const res = await fetchImpl("/api/coach", { method: "POST", headers, body, signal: ctl.signal });
     let data: Partial<CoachResponseBody> & { error?: string; code?: string } = {};
@@ -218,6 +228,12 @@ export async function askCoach(
     if (res.status === 401 && data.code === "passcode_required") {
       candidatePasscode = ""; // a rejected guess is never kept
       return { ok: false, kind: "passcode", message: typeof data.error === "string" ? data.error : "This AI Coach needs a passcode." };
+    }
+    if (res.status === 431 && passcode) {
+      // The host refused our headers; drop the passcode so the user can enter a different one.
+      if (candidatePasscode) candidatePasscode = "";
+      else storePasscode("");
+      return { ok: false, kind: "passcode", message: PASSCODE_TOO_LONG_MESSAGE };
     }
     if (!res.ok || typeof data.reply !== "string") {
       return {

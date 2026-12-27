@@ -12,6 +12,7 @@ import {
   listThreads,
   setActiveThreadId,
   clearPasscode,
+  passcodeTooLong,
   tryPasscode,
   type CoachFailure,
 } from "@/lib/coachChat";
@@ -276,7 +277,7 @@ export function CoachChat() {
               onSubmit={(e) => {
                 e.preventDefault();
                 const v = passcodeDraft.trim();
-                if (!v) return;
+                if (!v || passcodeTooLong(v)) return;
                 tryPasscode(v);
                 setPasscodeDraft("");
                 void send(null, lastMode.current);
@@ -288,9 +289,10 @@ export function CoachChat() {
                 autoComplete="off"
                 value={passcodeDraft}
                 onChange={(e) => setPasscodeDraft(e.target.value)}
+                aria-invalid={passcodeTooLong(passcodeDraft)}
                 className="h-11 min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 text-base"
               />
-              <button type="submit" disabled={pending || !passcodeDraft.trim()} className="h-11 rounded-xl bg-accent px-4 font-semibold text-accent-fg disabled:opacity-50">
+              <button type="submit" disabled={pending || !passcodeDraft.trim() || passcodeTooLong(passcodeDraft)} className="h-11 rounded-xl bg-accent px-4 font-semibold text-accent-fg disabled:opacity-50">
                 Unlock
               </button>
             </form>

@@ -1,7 +1,7 @@
 import "fake-indexeddb/auto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST } from "@/app/api/coach/route";
-import { askCoach, buildRequestBody, clearPasscode, getStoredPasscode, PASSCODE_STORAGE_KEY, storePasscode, tryPasscode } from "@/lib/coachChat";
+import { askCoach, buildRequestBody, clearPasscode, getStoredPasscode, passcodeTooLong, PASSCODE_STORAGE_KEY, storePasscode, tryPasscode } from "@/lib/coachChat";
 import { buildCoachContext } from "@/lib/coachContext";
 import { CoachGuard, coachGuard } from "@/lib/coachGuard";
 import { COACH_MAX_BODY_BYTES, COACH_MAX_CONTEXT_CHARS } from "@/lib/coachProtocol";
@@ -218,6 +218,35 @@ describe("F: client passcode handling", () => {
     expect(seen.h!["x-swole-passcode"]).toBe("right");
     expect(() => clearPasscode()).not.toThrow();
     expect(getStoredPasscode()).toBe("");
+  });
+
+  it("J: an oversized passcode is never sent, is discarded, and a short one works afterwards", async () => {
+    const ctx = await ctxP();
+    const calls: number[] = [];
+    const f = (async () => {
+      calls.push(1);
+      return new Response(JSON.stringify({ reply: "hi" }), { status: 200 });
+    }) as unknown as typeof fetch;
+    tryPasscode("🙂".repeat(2000));
+    const big = await askCoach([{ role: "user", content: "x" }], ctx, "chat", f);
+    expect(big).toMatchObject({ ok: false, kind: "passcode" });
+    expect(calls).toHaveLength(0);
+    expect(passcodeTooLong("🙂".repeat(2000))).toBe(true);
+    expect(passcodeTooLong("🙂ü")).toBe(false);
+    const seen: { h?: Record<string, string> } = {};
+    tryPasscode("ok");
+    expect((await askCoach([{ role: "user", content: "x" }], ctx, "chat", okFetch(seen))).ok).toBe(true);
+    expect(seen.h!["x-swole-passcode"]).toBe("ok");
+  });
+
+  it("J: a host 431 drops the candidate so the retry is not trapped", async () => {
+    const ctx = await ctxP();
+    tryPasscode("x".repeat(500));
+    const r = await askCoach([{ role: "user", content: "x" }], ctx, "chat", okFetch({}, 431, {}));
+    expect(r).toMatchObject({ ok: false, kind: "passcode" });
+    const seen: { h?: Record<string, string> } = {};
+    await askCoach([{ role: "user", content: "x" }], ctx, "chat", okFetch(seen));
+    expect(seen.h!["x-swole-passcode"]).toBeUndefined();
   });
 
   it("storePasscode/clearPasscode round trip", () => {

@@ -1,6 +1,5 @@
 import { db, newRow, type SwoleDB } from "./db";
 import { normalizeName } from "./exercises";
-import { fieldsFor } from "./workoutLogic";
 import { parseTarget, type CoachRoutine, type CoachRoutineExercise } from "./coachRoutine";
 import type { Equipment, Exercise, Muscle, Routine, RoutineExercise } from "./types";
 
@@ -215,52 +214,84 @@ export async function saveRoutineToTemplates(
         return muscles.find((m) => normalizeName(m.name) === t) ?? null;
       };
 
+      const targetKind = (e: CoachRoutineExercise) => parseTarget(e.reps)?.kind ?? null;
+      // What workout start can actually apply: "30s" -> seconds (duration type only), "12" -> reps
+      // (any non-duration type). Free text ("AMRAP") applies nothing, so anything is compatible.
+      const compatible = (ex: Exercise, kind: "seconds" | "reps" | null) =>
+        kind === "seconds" ? ex.type === "duration" : kind === "reps" ? ex.type !== "duration" : true;
+      const ambiguousVariants = new Map<string, Exercise>();
+
+      async function addCustom(
+        fields: Pick<Exercise, "name" | "type" | "equipmentId" | "primaryMuscleIds" | "secondaryMuscleIds"> &
+          Partial<Pick<Exercise, "category">>,
+      ): Promise<Exercise> {
+        const row = newRow<Omit<Exercise, "id" | "userId" | "createdAt" | "updatedAt" | "deletedAt">>(
+          {
+            category: "strength",
+            level: null,
+            force: null,
+            mechanic: null,
+            instructions: [],
+            source: "custom",
+            seedId: null,
+            archived: false,
+            userModified: true,
+            formVideoUrl: null,
+            formImageUrl: null,
+            trackRir: false,
+            ...fields,
+          },
+          now,
+        );
+        await d.exercise.add(row as Exercise);
+        return row as Exercise;
+      }
+
+      /**
+       * `base` cannot log the target (e.g. a reps exercise given "30s", or a timed one given "12").
+       * Its type must not change (history semantics), so link a separate variant - but only a UNIQUE
+       * compatible one. Several same-named candidates are ambiguous: never pick one, create a fresh
+       * uniquely-named variant instead (reused for the rest of this import).
+       */
+      async function variantFor(base: Exercise, kind: "seconds" | "reps"): Promise<Exercise> {
+        const suffix = kind === "seconds" ? " (timed)" : " (reps)";
+        const vName = `${base.name.slice(0, 120 - suffix.length)}${suffix}`;
+        const vKey = normalizeName(vName);
+        const pool = [...exercises.filter((x) => alive(x) && !x.archived), ...created.values()];
+        const candidates = pool.filter((x) => normalizeName(x.name) === vKey && compatible(x, kind));
+        if (candidates.length === 1) {
+          if (!created.has(vKey)) matched.add(candidates[0].name);
+          return candidates[0];
+        }
+        const settled = ambiguousVariants.get(vKey);
+        if (settled) return settled;
+        let name = vName;
+        if (candidates.length > 1 || pool.some((x) => normalizeName(x.name) === vKey)) {
+          // Same-named rows exist but none is a unique compatible one: pick a free name.
+          const taken = new Set(pool.map((x) => normalizeName(x.name)));
+          for (let n = 2; taken.has(normalizeName(name)); n++)
+            name = `${base.name.slice(0, 120 - suffix.length - 4)}${suffix} ${n}`;
+        }
+        const row = await addCustom({
+          name,
+          type: kind === "seconds" ? "duration" : "bodyweight_reps",
+          category: base.category,
+          equipmentId: base.equipmentId,
+          primaryMuscleIds: [...base.primaryMuscleIds],
+          secondaryMuscleIds: [...base.secondaryMuscleIds],
+        });
+        created.set(normalizeName(name), row);
+        if (name !== vName) ambiguousVariants.set(vKey, row);
+        return row;
+      }
+
       async function resolve(e: CoachRoutineExercise): Promise<Exercise> {
         const key = normalizeName(e.name);
+        const kind = targetKind(e);
         const made = created.get(key);
+        const hit = made ?? index.match(e.name);
+        if (hit && kind && !compatible(hit, kind)) return variantFor(hit, kind);
         if (made) return made;
-        const hit = index.match(e.name);
-        const timedTarget = parseTarget(e.reps)?.kind === "seconds";
-        if (hit && timedTarget && !fieldsFor(hit.type).includes("seconds")) {
-          // The matched exercise logs reps (e.g. the seeded Plank), so a "30s" target could never be
-          // logged on it. Its type must not change (history semantics), so use a separate timed variant.
-          const vName = `${hit.name} (timed)`.slice(0, 120);
-          const vKey = normalizeName(vName);
-          const existingVariant = exercises.find(
-            (x) => alive(x) && !x.archived && x.type === "duration" && normalizeName(x.name) === vKey,
-          );
-          if (existingVariant) {
-            matched.add(existingVariant.name);
-            return existingVariant;
-          }
-          const madeVariant = created.get(vKey);
-          if (madeVariant) return madeVariant;
-          const row = newRow<Omit<Exercise, "id" | "userId" | "createdAt" | "updatedAt" | "deletedAt">>(
-            {
-              name: vName,
-              type: "duration",
-              category: hit.category,
-              level: null,
-              force: null,
-              mechanic: null,
-              equipmentId: hit.equipmentId,
-              primaryMuscleIds: [...hit.primaryMuscleIds],
-              secondaryMuscleIds: [...hit.secondaryMuscleIds],
-              instructions: [],
-              source: "custom",
-              seedId: null,
-              archived: false,
-              userModified: true,
-              formVideoUrl: null,
-              formImageUrl: null,
-              trackRir: false,
-            },
-            now,
-          );
-          await d.exercise.add(row as Exercise);
-          created.set(vKey, row as Exercise);
-          return row as Exercise;
-        }
         if (hit) {
           matched.add(hit.name);
           return hit;
