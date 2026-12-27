@@ -216,9 +216,9 @@ export async function saveRoutineToTemplates(
 
       const targetKind = (e: CoachRoutineExercise) => parseTarget(e.reps)?.kind ?? null;
       // What workout start can actually apply: "30s" -> seconds (duration type only), "12" -> reps
-      // (any non-duration type). Free text ("AMRAP") applies nothing, so anything is compatible.
+      // (types with a reps field: not duration, not distance). Free text ("AMRAP") applies nothing, so anything is compatible.
       const compatible = (ex: Exercise, kind: "seconds" | "reps" | null) =>
-        kind === "seconds" ? ex.type === "duration" : kind === "reps" ? ex.type !== "duration" : true;
+        kind === "seconds" ? ex.type === "duration" : kind === "reps" ? ex.type !== "duration" && ex.type !== "distance" : true;
       const ambiguousVariants = new Map<string, Exercise>();
 
       async function addCustom(
@@ -265,6 +265,23 @@ export async function saveRoutineToTemplates(
         }
         const settled = ambiguousVariants.get(vKey);
         if (settled) return settled;
+        // An earlier import may already have generated a numbered fallback ("Plank (timed) 2").
+        // Reuse it only when it is the single compatible, import-style custom row for this base.
+        const numPrefix = normalizeName(`${base.name.slice(0, 120 - suffix.length - 4)}${suffix}`);
+        const earlier = pool.filter(
+          (x) =>
+            x.source === "custom" &&
+            compatible(x, kind) &&
+            x.type === (kind === "seconds" ? "duration" : "bodyweight_reps") &&
+            x.equipmentId === base.equipmentId &&
+            normalizeName(x.name).startsWith(`${numPrefix} `) &&
+            /^\d+$/.test(normalizeName(x.name).slice(numPrefix.length + 1)),
+        );
+        if (earlier.length === 1) {
+          if (!created.has(normalizeName(earlier[0].name))) matched.add(earlier[0].name);
+          ambiguousVariants.set(vKey, earlier[0]);
+          return earlier[0];
+        }
         let name = vName;
         if (candidates.length > 1 || pool.some((x) => normalizeName(x.name) === vKey)) {
           // Same-named rows exist but none is a unique compatible one: pick a free name.
