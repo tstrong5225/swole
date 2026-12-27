@@ -62,8 +62,10 @@ weekly volume, muscle balance, plateaus, saved templates, exercise names) and ca
 
 ### Protecting the endpoint (spend control)
 
-Swole has no login, so anyone who can reach `/api/coach` could otherwise spend your API credits. Layers, from
-strongest to weakest:
+Swole is a single-user app with no login, and **anonymous access is intentional when `SWOLE_COACH_PASSCODE` is
+unset**: anyone who can reach `/api/coach` can then spend your API credits. **Before exposing a deployment with a
+paid key, set `SWOLE_COACH_PASSCODE` and/or enable Vercel Deployment Protection, and set a spend limit at your AI
+provider.** Layers, from strongest to weakest:
 
 1. **Provider spend limits** (do this first): set a monthly budget / hard cap in the OpenAI, Anthropic or Google
    AI Studio billing settings. This is the only true cap.
@@ -72,7 +74,13 @@ strongest to weakest:
 3. **`SWOLE_COACH_PASSCODE`** (optional, no extra services): set it to any string. The server then rejects
    requests without the matching `x-swole-passcode` header (HTTP 401 `passcode_required`). The first time you
    use the Coach after setting it, the Coach tab asks for the passcode once and stores it in this device's
-   `localStorage`; it is never bundled into the app. Wrong guesses are rate-limited per IP. Unset = no passcode,
+   `localStorage`; it is never bundled into the app. Wrong guesses (not the first
+   "no passcode yet" challenge) are rate-limited per IP: 10 wrong guesses lock that IP out for an hour, and
+   everyone behind the same shared IP (office, mobile carrier NAT) shares that lockout. The passcode may contain
+   any characters (it is percent-encoded in the header) and is saved on the device only after the server
+   accepts it; the Coach tab offers "Clear saved passcode" to change it. Per-IP limits rely on the host's
+   `x-forwarded-for`/`x-real-ip`, which is trustworthy on Vercel but spoofable behind a proxy that passes client
+   values through. Unset = no passcode,
    behaviour unchanged. To change it, update the env var; the app will ask again.
 4. **Built-in best-effort limits** (always on, in `src/lib/coachGuard.ts`): 20 requests per IP per hour, 120
    requests per hour across everyone, and at most 3 provider calls in flight. Over the limit the route returns

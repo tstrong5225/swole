@@ -108,21 +108,42 @@ export const MAX_BODY_BYTES = COACH_MAX_BODY_BYTES;
  * Read a request body as text without ever holding more than `max` bytes: the stream is cancelled
  * as soon as the running byte count passes the cap. Returns null when the body is too large.
  */
-export async function readBodyLimited(req: Request, max: number = MAX_BODY_BYTES): Promise<string | null> {
+export const BODY_READ_TIMEOUT_MS = 15_000;
+export class BodyTimeoutError extends Error {}
+
+export async function readBodyLimited(req: Request, max: number = MAX_BODY_BYTES, timeoutMs: number = BODY_READ_TIMEOUT_MS): Promise<string | null> {
   if (!req.body) return "";
   const reader = req.body.getReader();
   const dec = new TextDecoder("utf-8", { fatal: false });
   let bytes = 0;
   let out = "";
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.byteLength;
-    if (bytes > max) {
-      await reader.cancel().catch(() => {});
-      return null;
+  // One deadline for the whole body. Cancel is fire-and-forget: a stalled source must not hold us.
+  const deadline = Date.now() + timeoutMs;
+  const abandon = () => void reader.cancel().catch(() => {});
+  try {
+    for (;;) {
+      const left = deadline - Date.now();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new BodyTimeoutError("body read timed out")), Math.max(0, left));
+      });
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await Promise.race([reader.read(), timeout]);
+      } finally {
+        clearTimeout(timer);
+      }
+      if (chunk.done) break;
+      bytes += chunk.value.byteLength;
+      if (bytes > max) {
+        abandon();
+        return null;
+      }
+      out += dec.decode(chunk.value, { stream: true });
     }
-    out += dec.decode(value, { stream: true });
+  } catch (e) {
+    abandon();
+    throw e;
   }
   return out + dec.decode();
 }

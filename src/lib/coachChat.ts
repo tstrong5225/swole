@@ -133,8 +133,14 @@ export function trimHistory(msgs: Turn[], maxBytes: number = Infinity): Turn[] {
 }
 
 export const PASSCODE_STORAGE_KEY = "swole.coachPasscode";
-/** The Coach passcode lives only in this browser's localStorage; it is never part of the bundle. */
+/** In-memory copy so unlocking works even when localStorage writes fail (private mode, quota). */
+let memoryPasscode = "";
+/** A passcode the user just typed; it is only persisted once the server accepts it. */
+let candidatePasscode = "";
+
+/** The Coach passcode lives only in this browser's localStorage/memory; it is never part of the bundle. */
 export function getStoredPasscode(): string {
+  if (memoryPasscode) return memoryPasscode;
   try {
     return localStorage.getItem(PASSCODE_STORAGE_KEY) ?? "";
   } catch {
@@ -142,13 +148,28 @@ export function getStoredPasscode(): string {
   }
 }
 export function storePasscode(v: string): void {
+  memoryPasscode = v;
   try {
     if (v) localStorage.setItem(PASSCODE_STORAGE_KEY, v);
     else localStorage.removeItem(PASSCODE_STORAGE_KEY);
   } catch {
-    /* private mode: the user will just be asked again */
+    /* private mode: kept in memory for this session only */
   }
 }
+/** Use `v` for the next request(s) without saving it; saved on the first accepted reply. */
+export function tryPasscode(v: string): void {
+  candidatePasscode = v;
+}
+/** Forget the saved passcode and any pending candidate (the "change passcode" action). */
+export function clearPasscode(): void {
+  candidatePasscode = "";
+  storePasscode("");
+}
+/**
+ * Header values must be ISO-8859-1; percent-encoding keeps any passcode (emoji, accents) a safe
+ * ASCII header value. The server decodes it. Plain ASCII without "%" is unchanged.
+ */
+export const encodePasscodeHeader = (v: string): string => encodeURIComponent(v);
 
 /** Build the exact request body, guaranteed to be within the server's byte limit (or null). */
 export function buildRequestBody(history: Turn[], context: CoachContext, mode: CoachMode): string | null {
@@ -177,8 +198,8 @@ export async function askCoach(
   const timer = setTimeout(() => ctl.abort(), 70_000);
   try {
     const headers: Record<string, string> = { "content-type": "application/json" };
-    const passcode = getStoredPasscode();
-    if (passcode) headers["x-swole-passcode"] = passcode;
+    const passcode = candidatePasscode || getStoredPasscode();
+    if (passcode) headers["x-swole-passcode"] = encodePasscodeHeader(passcode);
     const res = await fetchImpl("/api/coach", { method: "POST", headers, body, signal: ctl.signal });
     let data: Partial<CoachResponseBody> & { error?: string; code?: string } = {};
     try {
@@ -195,6 +216,7 @@ export async function askCoach(
       };
     }
     if (res.status === 401 && data.code === "passcode_required") {
+      candidatePasscode = ""; // a rejected guess is never kept
       return { ok: false, kind: "passcode", message: typeof data.error === "string" ? data.error : "This AI Coach needs a passcode." };
     }
     if (!res.ok || typeof data.reply !== "string") {
@@ -203,6 +225,10 @@ export async function askCoach(
         kind: res.status === 429 ? "rate_limited" : "error",
         message: typeof data.error === "string" ? data.error : "The AI Coach couldn't answer right now. Please try again.",
       };
+    }
+    if (candidatePasscode && candidatePasscode === passcode) {
+      storePasscode(candidatePasscode); // accepted (or not required): now it is safe to persist
+      candidatePasscode = "";
     }
     return { ok: true, reply: data.reply };
   } catch (e) {

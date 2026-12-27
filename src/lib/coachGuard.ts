@@ -25,13 +25,32 @@ export interface GuardLimits {
 export const DEFAULT_LIMITS: GuardLimits = { perIp: 20, global: 120, windowMs: 60 * 60_000, concurrency: 3, badPasscode: 10 };
 
 export type GuardDecision =
-  | { ok: true; release: () => void }
+  | { ok: true }
   | { ok: false; status: 401 | 429; code: "passcode_required" | "rate_limited" | "busy"; error: string; retryAfterSec?: number };
 
-/** First hop of x-forwarded-for (set by the hosting proxy), else x-real-ip, else "unknown". */
+/**
+ * First hop of x-forwarded-for, else x-real-ip, else "unknown". Only meaningful behind a proxy that
+ * overwrites these headers (Vercel does); on a host that passes client-supplied values through, an
+ * attacker can spoof them, so per-IP limits are then bypassable (the global cap and provider spend
+ * limit still apply). Everyone behind one shared IP (office/CGNAT) shares that IP's budgets.
+ */
 export function clientIp(req: Request): string {
   const xff = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   return (xff || req.headers.get("x-real-ip")?.trim() || "unknown").slice(0, 64);
+}
+
+/**
+ * The client sends the passcode percent-encoded (header values must be ISO-8859-1, so an emoji or
+ * accented character would otherwise make fetch throw). Plain ASCII passcodes are unchanged. A
+ * malformed escape falls back to the raw value.
+ */
+export function decodePasscodeHeader(v: string | null): string | null {
+  if (v === null) return null;
+  try {
+    return decodeURIComponent(v);
+  } catch {
+    return v;
+  }
 }
 
 export function passcodeMatches(expected: string, given: string | null): boolean {
@@ -89,10 +108,14 @@ export class CoachGuard {
       if (failures.length >= this.limits.badPasscode) {
         return { ok: false, status: 429, code: "rate_limited", error: "Too many incorrect passcode attempts. Try again later.", retryAfterSec: this.retry(failures, t) };
       }
+      if (!given) {
+        // First-visit challenge (no credential sent): not a guess, so it must not eat the wrong-guess budget.
+        return { ok: false, status: 401, code: "passcode_required", error: "This AI Coach needs a passcode." };
+      }
       if (!passcodeMatches(passcode, given)) {
         this.bad.set(ip, [...failures, t]);
         this.sweep(this.bad, t);
-        return { ok: false, status: 401, code: "passcode_required", error: given ? "That passcode is not correct." : "This AI Coach needs a passcode." };
+        return { ok: false, status: 401, code: "passcode_required", error: "That passcode is not correct." };
       }
     }
     const mine = this.prune(this.ip.get(ip) ?? [], t);
@@ -103,22 +126,36 @@ export class CoachGuard {
     if (this.all.length >= this.limits.global) {
       return { ok: false, status: 429, code: "rate_limited", error: "The AI Coach has hit its request limit for now. Please try again later.", retryAfterSec: this.retry(this.all, t) };
     }
-    if (this.inflight >= this.limits.concurrency) {
-      return { ok: false, status: 429, code: "busy", error: "The AI Coach is busy with other requests. Try again in a moment.", retryAfterSec: 5 };
-    }
+    if (this.inflight >= this.limits.concurrency) return this.busy();
     this.ip.set(ip, [...mine, t]);
     this.sweep(this.ip, t);
     this.all.push(t);
+    return { ok: true };
+  }
+
+  private busy(): GuardDecision {
+    return { ok: false, status: 429, code: "busy", error: "The AI Coach is busy with other requests. Try again in a moment.", retryAfterSec: 5 };
+  }
+
+  /**
+   * Reserve a provider-call slot. Call this only AFTER the request body has been read and validated,
+   * so a client that stalls mid-upload never holds a slot. Returns null when all slots are in use;
+   * otherwise a release function (idempotent) that MUST be called when the provider call finishes.
+   */
+  acquire(): (() => void) | null {
+    if (this.inflight >= this.limits.concurrency) return null;
     this.inflight++;
     let released = false;
-    return {
-      ok: true,
-      release: () => {
-        if (released) return;
-        released = true;
-        this.inflight--;
-      },
+    return () => {
+      if (released) return;
+      released = true;
+      this.inflight--;
     };
+  }
+
+  /** Test helper: busy decision for responses. */
+  busyDecision(): GuardDecision {
+    return this.busy();
   }
 
   private retry(list: number[], t: number): number {

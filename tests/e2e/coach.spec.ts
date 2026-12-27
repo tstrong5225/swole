@@ -255,6 +255,39 @@ test("a long reply ends above the composer (with and without a running rest time
   expect(lb.y + lb.height).toBeLessThanOrEqual(tb.y + 1); // and above the timer too
 });
 
+test("with the on-screen keyboard open, the last line stays above the composer without manual scrolling (finding D)", async ({ page }) => {
+  await mockCoach(page, LONG_REPLY);
+  await openCoach(page);
+  await page.getByLabel("Message the coach").fill("tips?");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expectLastReplyVisible(page);
+  const setKb = (px: number) =>
+    page.evaluate((kb) => {
+      const vv = window.visualViewport!;
+      Object.defineProperty(vv, "height", { configurable: true, get: () => window.innerHeight - kb });
+      vv.dispatchEvent(new Event("resize"));
+    }, px);
+  const form = page.getByLabel("Message the coach").locator("xpath=ancestor::form");
+  const last = page.getByText("FINAL-LINE-MARKER");
+  const inner = await page.evaluate(() => window.innerHeight);
+
+  await setKb(310);
+  await expect.poll(async () => Math.round((await form.boundingBox())!.y + (await form.boundingBox())!.height)).toBe(inner - 310);
+  await expect.poll(async () => {
+    const lb = (await last.boundingBox())!;
+    const fb = (await form.boundingBox())!;
+    return lb.y + lb.height <= fb.y + 1 && lb.y >= 0;
+  }).toBe(true);
+
+  await setKb(0); // keyboard closes: back above the tab bar, still not hidden
+  const nav = (await page.getByRole("navigation", { name: "Main" }).boundingBox())!;
+  await expect.poll(async () => {
+    const fb = (await form.boundingBox())!;
+    const lb = (await last.boundingBox())!;
+    return fb.y + fb.height <= nav.y + 1 && lb.y + lb.height <= fb.y + 1;
+  }).toBe(true);
+});
+
 test("late reply for a deleted chat does not recreate it", async ({ page }) => {
   let release: () => void = () => {};
   const gate = new Promise<void>((r) => (release = r));

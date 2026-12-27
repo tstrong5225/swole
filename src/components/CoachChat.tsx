@@ -11,7 +11,8 @@ import {
   listMessages,
   listThreads,
   setActiveThreadId,
-  storePasscode,
+  clearPasscode,
+  tryPasscode,
   type CoachFailure,
 } from "@/lib/coachChat";
 import { COACH_MAX_MESSAGE_CHARS, type CoachMode } from "@/lib/coachProtocol";
@@ -276,7 +277,7 @@ export function CoachChat() {
                 e.preventDefault();
                 const v = passcodeDraft.trim();
                 if (!v) return;
-                storePasscode(v);
+                tryPasscode(v);
                 setPasscodeDraft("");
                 void send(null, lastMode.current);
               }}
@@ -294,6 +295,11 @@ export function CoachChat() {
               </button>
             </form>
           )}
+          {error.kind === "passcode" && (
+            <button type="button" onClick={() => { clearPasscode(); setError(null); }} className="mt-2 h-11 rounded-xl bg-surface-2 px-4 text-sm font-semibold">
+              Clear saved passcode
+            </button>
+          )}
           {error.kind !== "not_configured" && error.kind !== "passcode" && lastIsUser && (
             <button type="button" onClick={() => void send(null, lastMode.current)} disabled={pending} className="mt-2 h-11 rounded-xl bg-surface-2 px-4 font-semibold">
               Retry
@@ -302,8 +308,8 @@ export function CoachChat() {
         </div>
       )}
       {/* Marker sits just above the composer + rest timer; the spacer lets the page scroll that far. */}
-      <div ref={bottom} aria-hidden style={{ scrollMarginBottom: `calc(${composerH}px + var(--rest-h, 0px) + ${kb > 0 ? "0px" : "var(--tabbar-h) + env(safe-area-inset-bottom)"} + 0.5rem)` }} />
-      <div aria-hidden style={{ height: `calc(${composerH}px + var(--rest-h, 0px))` }} />
+      <div ref={bottom} aria-hidden style={{ scrollMarginBottom: `calc(${composerH}px + var(--rest-h, 0px) + ${kb > 0 ? `${kb}px` : "var(--tabbar-h) + env(safe-area-inset-bottom)"} + 0.5rem)` }} />
+      <div aria-hidden data-testid="coach-spacer" style={{ height: `calc(${composerH}px + var(--rest-h, 0px) + ${kb}px)` }} />
 
       <form
         ref={composer}

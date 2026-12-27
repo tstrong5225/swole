@@ -1,6 +1,8 @@
 import { COACH_NOT_CONFIGURED } from "@/lib/coachProtocol";
 import {
   buildDataTurns,
+  BODY_READ_TIMEOUT_MS,
+  BodyTimeoutError,
   buildSystemPrompt,
   callProvider,
   MAX_BODY_BYTES,
@@ -10,7 +12,7 @@ import {
   readBodyLimited,
   validateRequest,
 } from "@/lib/coachServer";
-import { clientIp, coachGuard, PASSCODE_HEADER } from "@/lib/coachGuard";
+import { clientIp, coachGuard, decodePasscodeHeader, PASSCODE_HEADER } from "@/lib/coachGuard";
 
 // Server-only. API keys are read from process.env at request time and never leave this file's
 // call chain: they are not in responses, errors or logs.
@@ -39,20 +41,24 @@ export async function POST(req: Request): Promise<Response> {
     if (!sameOrigin(req)) return json({ error: "Cross-origin requests are not allowed." }, 403);
 
     // Abuse protection first: nothing below (body parsing, provider calls) runs for rejected callers.
-    const gate = coachGuard.check(clientIp(req), process.env.SWOLE_COACH_PASSCODE?.trim() || undefined, req.headers.get(PASSCODE_HEADER));
+    const gate = coachGuard.check(clientIp(req), process.env.SWOLE_COACH_PASSCODE?.trim() || undefined, decodePasscodeHeader(req.headers.get(PASSCODE_HEADER)));
     if (!gate.ok) {
       const res = Response.json({ error: gate.error, code: gate.code }, { status: gate.status, headers: { "Cache-Control": "no-store" } });
       if (gate.retryAfterSec) res.headers.set("Retry-After", String(gate.retryAfterSec));
       return res;
     }
-    release = gate.release;
-
     const provider = pickProvider(process.env);
     if (!provider) return json({ error: COACH_NOT_CONFIGURED, code: "not_configured" }, 503);
 
     const declared = Number(req.headers.get("content-length"));
     if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return json({ error: "Request is too large." }, 413);
-    const text = await readBodyLimited(req, MAX_BODY_BYTES);
+    let text: string | null;
+    try {
+      text = await readBodyLimited(req, MAX_BODY_BYTES, BODY_READ_TIMEOUT_MS);
+    } catch (e) {
+      if (e instanceof BodyTimeoutError) return json({ error: "The request body took too long to arrive." }, 408);
+      throw e;
+    }
     if (text === null) return json({ error: "Request is too large." }, 413);
 
     let raw: unknown;
@@ -63,6 +69,17 @@ export async function POST(req: Request): Promise<Response> {
     }
     const v = validateRequest(raw);
     if (!v.ok) return json({ error: v.error }, v.status);
+
+    // Provider slot only now: a stalled upload above never occupied one.
+    release = coachGuard.acquire();
+    if (!release) {
+      const busy = coachGuard.busyDecision();
+      if (!busy.ok) {
+        const res = Response.json({ error: busy.error, code: busy.code }, { status: busy.status, headers: { "Cache-Control": "no-store" } });
+        res.headers.set("Retry-After", String(busy.retryAfterSec ?? 5));
+        return res;
+      }
+    }
 
     const system = buildSystemPrompt(v.body.mode);
     const turns = [...buildDataTurns(v.body.workoutContext), ...normalizeTurns(v.body.messages)];

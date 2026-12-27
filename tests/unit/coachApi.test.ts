@@ -276,11 +276,13 @@ describe("abuse protection (finding 1)", () => {
   it("window expires, and concurrency cap releases", () => {
     let t = 0;
     const g = new CoachGuard({ perIp: 1, global: 10, windowMs: 1000, concurrency: 1, badPasscode: 5 }, () => t);
-    const a = g.check("a", undefined, null);
-    expect(a.ok).toBe(true);
+    expect(g.check("a", undefined, null).ok).toBe(true);
+    const a = g.acquire();
+    expect(a).not.toBeNull();
+    expect(g.acquire()).toBeNull();
     expect(g.check("b", undefined, null)).toMatchObject({ ok: false, code: "busy" });
-    if (a.ok) a.release();
-    if (a.ok) a.release(); // idempotent
+    a?.();
+    a?.(); // idempotent
     expect(g.check("a", undefined, null)).toMatchObject({ ok: false, code: "rate_limited" });
     t = 1500;
     expect(g.check("a", undefined, null).ok).toBe(true);

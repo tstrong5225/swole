@@ -1,5 +1,6 @@
 import { db, newRow, type SwoleDB } from "./db";
 import { normalizeName } from "./exercises";
+import { fieldsFor } from "./workoutLogic";
 import { parseTarget, type CoachRoutine, type CoachRoutineExercise } from "./coachRoutine";
 import type { Equipment, Exercise, Muscle, Routine, RoutineExercise } from "./types";
 
@@ -140,8 +141,9 @@ export function buildExerciseIndex(
       }
       const builtin = own(NAME_ALIASES, k);
       if (builtin) {
-        const b = unique(exact.get(normalizeName(builtin)));
-        if (b) return b;
+        // Ambiguous built-in target (several live rows share the name) stops the search too.
+        const targets = exact.get(normalizeName(builtin));
+        if (targets?.length) return unique(targets);
       }
       const lk = looseKey(name);
       if (!lk) return null; // nothing but punctuation/symbols
@@ -218,6 +220,47 @@ export async function saveRoutineToTemplates(
         const made = created.get(key);
         if (made) return made;
         const hit = index.match(e.name);
+        const timedTarget = parseTarget(e.reps)?.kind === "seconds";
+        if (hit && timedTarget && !fieldsFor(hit.type).includes("seconds")) {
+          // The matched exercise logs reps (e.g. the seeded Plank), so a "30s" target could never be
+          // logged on it. Its type must not change (history semantics), so use a separate timed variant.
+          const vName = `${hit.name} (timed)`.slice(0, 120);
+          const vKey = normalizeName(vName);
+          const existingVariant = exercises.find(
+            (x) => alive(x) && !x.archived && x.type === "duration" && normalizeName(x.name) === vKey,
+          );
+          if (existingVariant) {
+            matched.add(existingVariant.name);
+            return existingVariant;
+          }
+          const madeVariant = created.get(vKey);
+          if (madeVariant) return madeVariant;
+          const row = newRow<Omit<Exercise, "id" | "userId" | "createdAt" | "updatedAt" | "deletedAt">>(
+            {
+              name: vName,
+              type: "duration",
+              category: hit.category,
+              level: null,
+              force: null,
+              mechanic: null,
+              equipmentId: hit.equipmentId,
+              primaryMuscleIds: [...hit.primaryMuscleIds],
+              secondaryMuscleIds: [...hit.secondaryMuscleIds],
+              instructions: [],
+              source: "custom",
+              seedId: null,
+              archived: false,
+              userModified: true,
+              formVideoUrl: null,
+              formImageUrl: null,
+              trackRir: false,
+            },
+            now,
+          );
+          await d.exercise.add(row as Exercise);
+          created.set(vKey, row as Exercise);
+          return row as Exercise;
+        }
         if (hit) {
           matched.add(hit.name);
           return hit;

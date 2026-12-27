@@ -20,6 +20,8 @@ const MAX_NAMES = 450;
 const MAX_TEMPLATES = 30;
 const MAX_TEMPLATE_EXERCISES = 15;
 const MIN_TREND_SESSIONS = 3;
+const MAX_MUSCLE_ROWS = 40;
+const MAX_MUSCLE_LABEL = 60;
 const trunc = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
 
 export interface CoachCounts {
@@ -71,6 +73,8 @@ export interface CoachContext {
   templates: { name: string; exercises: string[] }[];
   /** Present only when older/longer templates were left out to keep the request small. */
   templatesNote?: string;
+  /** Present only when whole sections were dropped to fit the request limit. */
+  truncationNote?: string;
   availableExercises: { names: string[]; total: number; truncated: boolean; note: string };
 }
 
@@ -355,8 +359,9 @@ export async function buildCoachContext(
   const totalMuscleSets = [...muscleSets.values()].reduce((a, b) => a + b, 0);
   const muscleBalance = [...muscleSets.entries()]
     .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_MUSCLE_ROWS)
     .map(([muscle, n]) => ({
-      muscle,
+      muscle: trunc(muscle, MAX_MUSCLE_LABEL),
       sets: roundTo(n, 1),
       sharePct: totalMuscleSets ? Math.round((n / totalMuscleSets) * 100) : 0,
     }));
@@ -489,7 +494,8 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
     personalRecords: [...input.personalRecords],
     trends: [...input.trends],
     templates: [...input.templates],
-    muscleBalance: [...input.muscleBalance],
+    // Labels/rows are user-controlled (custom muscles) and were previously never trimmed.
+    muscleBalance: input.muscleBalance.slice(0, MAX_MUSCLE_ROWS).map((m) => ({ ...m, muscle: trunc(m.muscle, MAX_MUSCLE_LABEL) })),
     availableExercises: { ...input.availableExercises, names: [...input.availableExercises.names] },
   };
   const size = () => bytes(ctx);
@@ -515,5 +521,15 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
   }
   while (size() > max && ctx.personalRecords.length > 0) ctx.personalRecords.pop();
   while (size() > max && ctx.trends.length > 0) ctx.trends.pop();
+  // Anything still over budget is some other oversized field: shed the remaining sections so the
+  // result is always a small valid context rather than a request the server rejects.
+  if (size() > max && ctx.muscleBalance.length) {
+    ctx.muscleBalance = [];
+    ctx.truncationNote = "Some sections were left out to keep the request small.";
+  }
+  if (size() > max && ctx.weeklyVolume.length) {
+    ctx.weeklyVolume = [];
+    ctx.truncationNote = "Some sections were left out to keep the request small.";
+  }
   return ctx;
 }
