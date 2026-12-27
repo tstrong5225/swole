@@ -26,6 +26,6 @@ test("RIR: toggle per exercise, chips, saved to history", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Start workout" })).toBeVisible();
 
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "History" }).click();
-  await page.getByRole("link", { name: /Workout/ }).first().click();
+  await page.getByRole("main").getByRole("link", { name: /Workout/ }).first().click();
   await expect(page.getByText("RIR 2")).toBeVisible();
 });

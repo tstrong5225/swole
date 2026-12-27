@@ -4,6 +4,9 @@ import { applySeedRows, fetchSeedData, isUserOwned, seedIfNeeded, SEED_VERSION, 
 
 export const BACKUP_FORMAT = "swole-backup";
 export const BACKUP_VERSION = 1;
+// Note: AI Coach chat threads (coachThread/coachMessage) are intentionally NOT part of backups:
+// they are large, regenerable conversations that may contain personal notes. Saved templates
+// (routine/routineExercise) ARE backed up, including their reps/RIR targets.
 
 /** Every Dexie table that holds user data (the local-only `meta` table is excluded). */
 export const BACKUP_TABLES = [
@@ -80,7 +83,17 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
   muscle: { ...SYNC, ...named },
   exerciseAlias: { ...SYNC, exerciseId: str, alias: str },
   workout: { ...SYNC, name: str, startedAt: num, endedAt: nnum, notes: str, source: oneOf("app", "strong_import") },
-  workoutExercise: { ...SYNC, workoutId: str, exerciseId: str, order: num, supersetGroup: nnum, notes: str },
+  workoutExercise: {
+    ...SYNC,
+    workoutId: str,
+    exerciseId: str,
+    order: num,
+    supersetGroup: nnum,
+    notes: str,
+    targetSets: nnum,
+    targetReps: (v) => v === null || str(v),
+    targetRir: (v) => v === null || (num(v) && Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5),
+  },
   workoutSet: {
     ...SYNC,
     workoutExerciseId: str,
@@ -97,7 +110,7 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     completedAt: nnum,
     note: str,
   },
-  routine: { ...SYNC, name: str, notes: str },
+  routine: { ...SYNC, name: str, notes: str, sourceKey: (v) => v === null || str(v) },
   routineExercise: {
     ...SYNC,
     routineId: str,
@@ -105,6 +118,8 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     order: num,
     supersetGroup: nnum,
     targetSets: nnum,
+    targetReps: (v) => v === null || str(v),
+    targetRir: (v) => v === null || (num(v) && Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5),
     notes: str,
   },
   bodyMetric: { ...SYNC, metric: str, value: num, unit: str, measuredAt: num },
@@ -123,6 +138,10 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
 const DEFAULTS: Partial<Record<BackupTable, Record<string, unknown>>> = {
   exercise: { formVideoUrl: null, formImageUrl: null, trackRir: false },
   workoutSet: { rir: null },
+  // Added with Dexie v6; older backups simply lack them.
+  workoutExercise: { targetSets: null, targetReps: null, targetRir: null },
+  routine: { sourceKey: null },
+  routineExercise: { targetReps: null, targetRir: null },
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> =>

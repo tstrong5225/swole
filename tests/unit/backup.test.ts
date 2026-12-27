@@ -53,8 +53,8 @@ async function fixture() {
     newRow({ id: "w3", name: "Gone", startedAt: T + 50, endedAt: T + 60, notes: "", source: "app" as const, deletedAt: T + 9 }, T),
   ]);
   await db.workoutExercise.bulkAdd([
-    newRow({ id: "we1", workoutId: "w1", exerciseId: custom.id, order: 0, supersetGroup: null, notes: "" }, T),
-    newRow({ id: "we2", workoutId: "w1", exerciseId: "seed:bench", order: 1, supersetGroup: 2, notes: "x" }, T),
+    newRow({ id: "we1", workoutId: "w1", exerciseId: custom.id, order: 0, supersetGroup: null, notes: "", targetSets: null, targetReps: null, targetRir: null }, T),
+    newRow({ id: "we2", workoutId: "w1", exerciseId: "seed:bench", order: 1, supersetGroup: 2, notes: "x", targetSets: null, targetReps: null, targetRir: null }, T),
   ]);
   await db.workoutSet.bulkAdd([
     set({ id: "s1", setType: "warmup", weight: 45, reps: 10, order: 0 }),
@@ -64,8 +64,8 @@ async function fixture() {
     set({ id: "s5", order: 4, deletedAt: T + 10 }),
     set({ id: "s6", workoutExerciseId: "we2", order: 0, weight: 60, weightUnit: "kg", distance: 1.5, distanceUnit: "km", seconds: 30, reps: null }),
   ]);
-  await db.routine.add(newRow({ id: "r1", name: "R", notes: "" }, T));
-  await db.routineExercise.add(newRow({ id: "re1", routineId: "r1", exerciseId: "seed:bench", order: 0, supersetGroup: null, targetSets: 3, notes: "" }, T));
+  await db.routine.add(newRow({ id: "r1", name: "R", notes: "", sourceKey: null }, T));
+  await db.routineExercise.add(newRow({ id: "re1", routineId: "r1", exerciseId: "seed:bench", order: 0, supersetGroup: null, targetSets: 3, targetReps: null, targetRir: null, notes: "" }, T));
   await db.bodyMetric.add(newRow({ id: "bm1", metric: "bodyweight", value: 80.2, unit: "kg", measuredAt: T }, T));
   await db.importRun.add(newRow({ id: "ir1", kind: "strong_csv", filename: null, status: "done" as const, rowCount: 3, summary: "s" }, T));
   await db.exerciseAlias.add(newRow({ id: "al1", exerciseId: custom.id, alias: "zz" }, T));
@@ -321,8 +321,8 @@ describe("CSV", () => {
       newRow({ id: "b", name: "B", startedAt: 1_700_100_000_000, endedAt: null, notes: "", source: "app" as const }),
     ]);
     await db.workoutExercise.bulkAdd([
-      newRow({ id: "ea", workoutId: "a", exerciseId: "seed:bench", order: 0, supersetGroup: null, notes: "" }),
-      newRow({ id: "eb", workoutId: "b", exerciseId: "seed:bench", order: 0, supersetGroup: null, notes: "" }),
+      newRow({ id: "ea", workoutId: "a", exerciseId: "seed:bench", order: 0, supersetGroup: null, notes: "", targetSets: null, targetReps: null, targetRir: null }),
+      newRow({ id: "eb", workoutId: "b", exerciseId: "seed:bench", order: 0, supersetGroup: null, notes: "", targetSets: null, targetReps: null, targetRir: null }),
     ]);
     await db.workoutSet.bulkAdd([set({ workoutExerciseId: "ea", id: "x" }), set({ workoutExerciseId: "eb", id: "y" })]);
     const lines = (await exportWorkoutsCsv(db)).trimEnd().split("\r\n");

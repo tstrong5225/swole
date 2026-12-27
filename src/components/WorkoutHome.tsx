@@ -6,6 +6,7 @@ import { formatElapsed } from "@/lib/workoutLogic";
 import { listFinishedWorkouts } from "@/lib/summaries";
 import { startWorkout } from "@/lib/workouts";
 import { useSeeded } from "@/lib/useSeeded";
+import { TemplatesList } from "./TemplatesList";
 import { BackupNudge } from "./BackupNudge";
 import { SeedError } from "./SeedError";
 import { useActiveWorkout, WorkoutScreen } from "./WorkoutScreen";
@@ -31,6 +32,7 @@ export function WorkoutHome() {
         Start workout
       </button>
       <BackupNudge />
+      <TemplatesList />
       {last && (
         <Link
           href={`/history/view?id=${encodeURIComponent(last.workout.id)}`}

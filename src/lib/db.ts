@@ -1,6 +1,8 @@
 import Dexie, { type Table } from "dexie";
 import type {
   BodyMetric,
+  CoachMessage,
+  CoachThread,
   Equipment,
   Exercise,
   ExerciseAlias,
@@ -28,6 +30,8 @@ export class SwoleDB extends Dexie {
   workoutSet!: Table<WorkoutSet, string>;
   routine!: Table<Routine, string>;
   routineExercise!: Table<RoutineExercise, string>;
+  coachThread!: Table<CoachThread, string>;
+  coachMessage!: Table<CoachMessage, string>;
   bodyMetric!: Table<BodyMetric, string>;
   importRun!: Table<ImportRun, string>;
   settings!: Table<Settings, string>;
@@ -83,6 +87,27 @@ export class SwoleDB extends Dexie {
         });
         await tx.table("workoutSet").toCollection().modify((r: Record<string, unknown>) => {
           r.rir ??= null;
+        });
+      });
+    // v6: AI Coach chats (new tables) + template targets (reps/RIR) + workout-exercise targets.
+    // Purely additive: every v5 table and row is kept.
+    this.version(6)
+      .stores({
+        coachThread: "id, [userId+updatedAt], updatedAt",
+        coachMessage: "id, [userId+updatedAt], threadId, [threadId+order]",
+      })
+      .upgrade(async (tx) => {
+        await tx.table("routine").toCollection().modify((r: Record<string, unknown>) => {
+          r.sourceKey ??= null;
+        });
+        await tx.table("routineExercise").toCollection().modify((r: Record<string, unknown>) => {
+          r.targetReps ??= null;
+          r.targetRir ??= null;
+        });
+        await tx.table("workoutExercise").toCollection().modify((r: Record<string, unknown>) => {
+          r.targetSets ??= null;
+          r.targetReps ??= null;
+          r.targetRir ??= null;
         });
       });
   }

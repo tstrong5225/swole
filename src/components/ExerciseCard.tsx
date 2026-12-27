@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Exercise, WorkoutExercise, WorkoutSet } from "@/lib/types";
+import { formatTarget } from "@/lib/templates";
 import { setLabels, type SupersetInfo } from "@/lib/workoutLogic";
 import { haptic, HAPTIC_EXERCISE_DONE, HAPTIC_SET_DONE } from "@/lib/haptics";
 import { setExerciseTrackRir } from "@/lib/exerciseOps";
@@ -152,6 +153,11 @@ export function ExerciseCard({
         )}
         {exercise && <FormButton exercise={exercise} />}
         </div>
+      )}
+      {formatTarget(we) && (
+        <p data-testid="exercise-target" className="mt-1 text-sm font-medium text-accent">
+          Target: {formatTarget(we)}
+        </p>
       )}
       <div className="mt-1 grid grid-cols-[2.75rem_minmax(3.25rem,1fr)_auto] gap-1">
         <span className={headCls}>Set</span>

@@ -18,7 +18,7 @@ const mk = (weight: number | null, reps: number | null, o: Partial<WorkoutSet> =
 async function workout(id: string, startedAt: number, ended: boolean, sets: WorkoutSet[], order = 0) {
   await db.workout.add(newRow({ id, name: id, startedAt, endedAt: ended ? startedAt + 1 : null, notes: "", source: "app" as const }));
   const weId = `we-${id}`;
-  await db.workoutExercise.add(newRow({ id: weId, workoutId: id, exerciseId: "bench", order, supersetGroup: null, notes: "" }));
+  await db.workoutExercise.add(newRow({ id: weId, workoutId: id, exerciseId: "bench", order, supersetGroup: null, notes: "", targetSets: null, targetReps: null, targetRir: null }));
   await db.workoutSet.bulkAdd(sets.map((s, i) => ({ ...s, workoutExerciseId: weId, order: i })));
 }
 const D = (s: string) => new Date(`${s}T12:00:00`).getTime();

@@ -74,6 +74,11 @@ export interface WorkoutExercise extends SyncFields {
   order: number;
   supersetGroup: number | null;
   notes: string;
+  /** Targets copied from a template (null for ad-hoc exercises). */
+  targetSets: number | null;
+  /** Free-form rep target, e.g. "8-10". */
+  targetReps: string | null;
+  targetRir: number | null;
 }
 
 export interface WorkoutSet extends SyncFields {
@@ -96,6 +101,8 @@ export interface WorkoutSet extends SyncFields {
 export interface Routine extends SyncFields {
   name: string;
   notes: string;
+  /** Idempotency key for coach imports (null for hand-made templates). */
+  sourceKey: string | null;
 }
 
 export interface RoutineExercise extends SyncFields {
@@ -104,7 +111,22 @@ export interface RoutineExercise extends SyncFields {
   order: number;
   supersetGroup: number | null;
   targetSets: number | null;
+  /** Free-form rep target, e.g. "8-10". */
+  targetReps: string | null;
+  /** Target reps in reserve, integer 0-5. */
+  targetRir: number | null;
   notes: string;
+}
+
+export interface CoachThread extends SyncFields {
+  title: string;
+}
+
+export interface CoachMessage extends SyncFields {
+  threadId: string;
+  order: number;
+  role: "user" | "assistant";
+  content: string;
 }
 
 export interface BodyMetric extends SyncFields {

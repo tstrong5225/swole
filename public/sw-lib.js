@@ -1,7 +1,7 @@
 // Pure helpers shared by sw.js (importScripts) and unit tests (require).
 (function (root) {
   var CACHE_PREFIX = "swole-";
-  var ROUTES = ["/", "/exercises", "/exercise", "/exercises/new", "/history", "/history/view", "/settings", "/about"];
+  var ROUTES = ["/", "/exercises", "/exercise", "/exercises/new", "/history", "/history/view", "/coach", "/settings", "/about"];
   var SEED_FILES = ["manifest", "exercises", "equipment", "muscles"];
   var STATIC = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 

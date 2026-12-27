@@ -7,6 +7,7 @@ import {
   moveInOrder,
   pickPreviousSet,
 } from "./workoutLogic";
+import { firstRep } from "./coachRoutine";
 import type { Workout, WorkoutExercise, WorkoutSet } from "./types";
 
 /** Logger DB operations. Every mutation runs in ONE rw transaction; deletes are soft. */
@@ -239,6 +240,9 @@ export async function addExerciseToWorkout(
         order: existing.reduce((m, x) => Math.max(m, x.order), -1) + 1,
         supersetGroup: null,
         notes: "",
+        targetSets: null,
+        targetReps: null,
+        targetRir: null,
       },
       now,
     );
@@ -538,5 +542,83 @@ export async function uncompleteSet(
     if (!s || !alive(s)) return fail("not_found");
     await d.workoutSet.update(id, { completedAt: null, updatedAt: now });
     return { ok: true };
+  });
+}
+
+// ---- templates ------------------------------------------------------------------
+
+export type StartFromTemplateResult =
+  | { ok: true; workout: Workout }
+  | { ok: false; reason: "active" | "not_found" | "empty"; activeId?: string };
+
+/**
+ * Start a workout from a saved template: one workoutExercise per template exercise with its
+ * target sets/reps/RIR and supersets (remapped to fresh random group ids), and `targetSets`
+ * empty sets prefilled from history (reps from the target when there is no history).
+ * Never touches an in-progress workout: returns `{reason: "active"}` instead.
+ */
+export async function startWorkoutFromRoutine(
+  routineId: string,
+  d: SwoleDB = db,
+  now = Date.now(),
+): Promise<StartFromTemplateResult> {
+  return d.transaction("rw", [...tables(d), d.routine, d.routineExercise], async (): Promise<StartFromTemplateResult> => {
+    const active = await getActiveWorkout(d);
+    if (active) return { ok: false, reason: "active", activeId: active.id };
+    const routine = await d.routine.get(routineId);
+    if (!routine || !alive(routine)) return { ok: false, reason: "not_found" };
+    const res = (await d.routineExercise.where("routineId").equals(routineId).filter(alive).toArray()).sort(
+      (a, b) => a.order - b.order || a.createdAt - b.createdAt,
+    );
+    const exs = await d.exercise.bulkGet(res.map((r) => r.exerciseId));
+    const usable = res.map((r, i) => ({ r, ex: exs[i] })).filter((x) => x.ex && alive(x.ex));
+    if (!usable.length) return { ok: false, reason: "empty" };
+    const w = newRow(
+      { name: routine.name, startedAt: now, endedAt: null, notes: "", source: "app" as const },
+      now,
+    );
+    await d.workout.add(w);
+    const groupMap = new Map<number, number>();
+    const taken = new Set<number>();
+    const mapGroup = (g: number | null): number | null => {
+      if (g === null) return null;
+      if (!groupMap.has(g)) {
+        let n = 0;
+        do n = 1 + Math.floor(Math.random() * 0x7ffffffe);
+        while (taken.has(n));
+        taken.add(n);
+        groupMap.set(g, n);
+      }
+      return groupMap.get(g)!;
+    };
+    for (const [i, { r, ex }] of usable.entries()) {
+      const we = newRow(
+        {
+          workoutId: w.id,
+          exerciseId: ex!.id,
+          order: i,
+          supersetGroup: mapGroup(r.supersetGroup),
+          notes: r.notes ?? "",
+          targetSets: r.targetSets,
+          targetReps: r.targetReps ?? null,
+          targetRir: r.targetRir ?? null,
+        },
+        now,
+      );
+      await d.workoutExercise.add(we);
+      // A targeted RIR is only useful if the RIR chips are visible.
+      if (r.targetRir != null && !ex!.trackRir)
+        await d.exercise.update(ex!.id, { trackRir: true, userModified: true, updatedAt: now });
+      const n = Math.max(1, Math.min(r.targetSets ?? 1, 12));
+      for (let k = 0; k < n; k++) {
+        const s = await insertSet(we, d, now);
+        const rep = firstRep(r.targetReps ?? null);
+        if (s.reps === null && rep !== null && ex!.type !== "duration" && ex!.type !== "distance")
+          await d.workoutSet.update(s.id, { reps: rep });
+      }
+    }
+    // Defensive: groups of one member are dropped (e.g. a deleted exercise broke a pair).
+    await dissolveSmallGroups(w.id, d, now);
+    return { ok: true, workout: w };
   });
 }
