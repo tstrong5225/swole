@@ -86,7 +86,8 @@ test("log a workout, history, discard", async ({ page }) => {
 
   await page.getByRole("button", { name: "Skip" }).click();
   await expect(page.getByTestId("rest-timer")).toBeHidden();
-  await page.getByRole("button", { name: "Finish" }).click();
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await page.getByRole("button", { name: "Finish & Save" }).click();
   await expect(page.getByRole("button", { name: "Start workout" })).toBeVisible();
   await expect(page.getByText("Last workout")).toBeVisible();
 

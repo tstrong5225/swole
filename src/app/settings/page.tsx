@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { AccentPicker } from "@/components/AccentPicker";
 import { BackupSection } from "@/components/BackupSection";
 import { PageHeader } from "@/components/PageHeader";
 import { SettingsForm } from "@/components/SettingsForm";
+import { StrongImportSection } from "@/components/StrongImportSection";
 import { StorageStatus } from "@/components/StorageStatus";
 
 export default function SettingsPage() {
@@ -9,6 +11,8 @@ export default function SettingsPage() {
     <>
       <PageHeader title="Settings" />
       <SettingsForm />
+      <AccentPicker />
+      <StrongImportSection />
       <BackupSection />
       <div className="mt-4"><StorageStatus /></div>
       <Link

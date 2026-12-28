@@ -26,7 +26,8 @@ test("capture screenshots", async ({ page }) => {
   await page.getByRole("button", { name: "Add set" }).click();
   await page.screenshot({ path: `${OUT}/workout-rest-timer.png` });
 
-  await page.getByRole("button", { name: "Finish" }).click();
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await page.getByRole("button", { name: "Finish & Save" }).click();
   await expect(page.getByRole("button", { name: "Start workout" })).toBeVisible();
 
   await page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Exercises" }).click();

@@ -73,6 +73,30 @@ export function fieldsFor(
   }
 }
 
+type SetField = ReturnType<typeof fieldsFor>[number];
+
+/** Single grid template shared by the set-table header and every set row so columns cannot drift. */
+export function setGridTemplate(fieldCount: number): string {
+  return `2.75rem minmax(3.25rem,1fr) repeat(${fieldCount}, 4.25rem) 2.75rem 2.75rem`;
+}
+
+/** Column header for an input field; weight follows the sets' unit (ASSIST for assisted bodyweight). */
+export function fieldHeader(f: SetField, type: ExerciseType, units: ("lbs" | "kg")[]): string {
+  switch (f) {
+    case "weight": {
+      if (type === "assisted_bodyweight") return "ASSIST";
+      const u = new Set(units);
+      return u.size === 1 ? [...u][0].toUpperCase() : u.size === 0 ? "LBS" : "WT";
+    }
+    case "reps":
+      return "REPS";
+    case "seconds":
+      return "SEC";
+    case "distance":
+      return "DIST";
+  }
+}
+
 /** Names of required fields still empty, or [] when the set can be marked done. */
 export function missingForComplete(type: ExerciseType, s: SetData): string[] {
   return fieldsFor(type).filter((f) =>

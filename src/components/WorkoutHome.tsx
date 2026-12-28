@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useLiveQuery } from "dexie-react-hooks";
+import { listTemplates } from "@/lib/templates";
 import { formatElapsed } from "@/lib/workoutLogic";
 import { listFinishedWorkouts } from "@/lib/summaries";
 import { startWorkout } from "@/lib/workouts";
@@ -15,6 +16,7 @@ export function WorkoutHome() {
   const seeded = useSeeded();
   const active = useActiveWorkout();
   const last = useLiveQuery(async () => (await listFinishedWorkouts())[0] ?? null, []);
+  const templates = useLiveQuery(() => listTemplates(), []);
 
   if (seeded.status === "error") return <SeedError retry={seeded.retry} />;
   if (active === undefined || seeded.status !== "ready")
@@ -31,6 +33,16 @@ export function WorkoutHome() {
       >
         Start workout
       </button>
+      {templates && templates.length === 0 && (
+        <section aria-label="Get started" data-testid="empty-routines" className="mt-3 rounded-2xl border border-border bg-surface p-3">
+          <Link href="/coach" className="flex min-h-11 items-center justify-between font-semibold text-accent">
+            Build your first routine with AI Coach <span aria-hidden="true">›</span>
+          </Link>
+          <Link href="/settings" className="flex min-h-11 items-center justify-between text-sm text-muted">
+            Import Strong CSV <span aria-hidden="true">›</span>
+          </Link>
+        </section>
+      )}
       <BackupNudge />
       <TemplatesList />
       {last && (

@@ -9,6 +9,7 @@ import {
   formatNum,
   formatPrevious,
   parseNum,
+  setGridTemplate,
   SET_TYPE_LABEL,
   SET_TYPE_LETTER,
 } from "@/lib/workoutLogic";
@@ -134,12 +135,6 @@ export function SetRow({
     }
   }
 
-  const ph: Record<Field, string> = {
-    weight: type === "assisted_bodyweight" ? "assist" : set.weightUnit,
-    reps: "reps",
-    seconds: "sec",
-    distance: "dist",
-  };
   const badge = SET_TYPE_LETTER[set.setType] || label;
 
   return (
@@ -153,7 +148,7 @@ export function SetRow({
     >
       <div
         className="grid items-center gap-1 py-1"
-        style={{ gridTemplateColumns: `2.75rem minmax(3.25rem,1fr) repeat(${fields.length}, 4.25rem) 2.75rem 2.75rem` }}
+        style={{ gridTemplateColumns: setGridTemplate(fields.length) }}
       >
         <button
           type="button"
@@ -184,18 +179,12 @@ export function SetRow({
                 aria-invalid={fieldErr[f] ? true : undefined}
                 data-field={f}
                 inputMode={f === "reps" || f === "seconds" ? "numeric" : "decimal"}
-                placeholder={ph[f]}
                 value={text[f]}
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => edit(f, e.target.value)}
                 onBlur={() => void flushSaves()}
-                className={`${input} ${isW ? "pb-3" : ""} ${fieldErr[f] ? "border-red-400" : ""}`}
+                className={`${input} ${fieldErr[f] ? "border-red-400" : ""}`}
               />
-              {isW && (
-                <span aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0.5 text-center text-[10px] leading-none text-muted">
-                  {set.weightUnit}
-                </span>
-              )}
             </div>
           );
         })}
@@ -208,20 +197,19 @@ export function SetRow({
             onChange={(e) => void toggleDone(e.target.checked)}
             className="check-box h-11 w-11 cursor-pointer appearance-none rounded-lg border-2 border-border bg-surface-2 transition-colors checked:border-[var(--done)] checked:bg-[var(--done)]"
           />
-          {done && (
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="pointer-events-none absolute inset-0 m-auto h-7 w-7"
-              fill="none"
-              stroke="#0a0a0a"
-              strokeWidth="3.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            >
-              <path className="check-path" d="M5 12.5l4.5 4.5L19 7.5" />
-            </svg>
-          )}
+          <svg
+            aria-hidden="true"
+            data-testid={done ? "check-done" : "check-todo"}
+            viewBox="0 0 24 24"
+            className={`pointer-events-none absolute inset-0 m-auto h-7 w-7 ${done ? "" : "opacity-30"}`}
+            fill="none"
+            stroke={done ? "#0a0a0a" : "var(--muted)"}
+            strokeWidth="3.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path className={done ? "check-path" : undefined} d="M5 12.5l4.5 4.5L19 7.5" />
+          </svg>
         </span>
         <button
           type="button"

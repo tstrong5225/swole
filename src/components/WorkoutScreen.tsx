@@ -67,7 +67,7 @@ function Elapsed({ startedAt }: { startedAt: number }) {
   );
 }
 
-type Dlg = null | "discard" | "empty";
+type Dlg = null | "discard" | "empty" | "finish";
 
 export function WorkoutScreen({ data }: { data: ActiveData }) {
   const { workout: w, cards } = data;
@@ -118,7 +118,16 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
     return keepWakeLock();
   }, []);
 
+  const completedSets = cards.reduce((n, c) => n + c.sets.filter((x) => x.completedAt !== null).length, 0);
+
+  /** Finish tapped: confirm first when there is something to save; otherwise the empty-workout flow. */
+  async function requestFinish() {
+    await flushSaves();
+    if (completedSets === 0) setDlg("empty");
+    else setDlg("finish");
+  }
   async function finish() {
+    setDlg(null);
     await flushSaves();
     const r = await finishWorkout(w.id);
     if (r.ok) await clearRestEndsAt();
@@ -144,12 +153,12 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
           }}
           onBlur={() => void flushSaves()}
           onFocus={(e) => e.currentTarget.select()}
-          className="h-12 min-w-0 flex-1 rounded-xl border border-transparent bg-transparent text-2xl font-bold focus:border-border"
+          className="h-12 min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap rounded-xl border border-transparent bg-transparent px-1 text-2xl font-bold focus:border-border"
         />
         <button
           type="button"
-          onClick={() => void finish()}
-          className="h-12 rounded-xl bg-accent px-5 font-semibold text-accent-fg"
+          onClick={() => void requestFinish()}
+          className="h-12 shrink-0 rounded-xl bg-accent px-5 font-semibold text-accent-fg"
         >
           Finish
         </button>
@@ -255,6 +264,17 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
           actions={[
             { label: "Keep logging", onClick: () => setDlg(null) },
             { label: "Discard", tone: "danger", onClick: () => void discard() },
+          ]}
+        />
+      )}
+      {dlg === "finish" && (
+        <ConfirmDialog
+          title="Finish Workout?"
+          message={`${completedSets} ${completedSets === 1 ? "set" : "sets"} completed`}
+          onClose={() => setDlg(null)}
+          actions={[
+            { label: "Finish & Save", tone: "primary", onClick: () => void finish() },
+            { label: "Keep Training", onClick: () => setDlg(null) },
           ]}
         />
       )}

@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Exercise, WorkoutExercise, WorkoutSet } from "@/lib/types";
 import { formatTarget } from "@/lib/templates";
-import { setLabels, type SupersetInfo } from "@/lib/workoutLogic";
+import { fieldHeader, fieldsFor, setGridTemplate, setLabels, type SupersetInfo } from "@/lib/workoutLogic";
 import { haptic, HAPTIC_EXERCISE_DONE, HAPTIC_SET_DONE } from "@/lib/haptics";
 import { setExerciseTrackRir } from "@/lib/exerciseOps";
 import {
@@ -19,7 +19,7 @@ import { ActionSheet, ConfirmDialog } from "./Dialog";
 import { FormButton, FormThumb } from "./FormHelp";
 import { SetRow } from "./SetRow";
 
-const headCls = "text-center text-xs uppercase text-muted";
+const headCls = "min-w-0 truncate text-center text-xs uppercase text-muted";
 
 const GROUP_COLORS = ["#c6ff3d", "#38bdf8", "#fb923c", "#f472b6"];
 export const groupColor = (letter: string) => GROUP_COLORS[(letter.charCodeAt(0) - 65) % GROUP_COLORS.length];
@@ -58,6 +58,7 @@ export function ExerciseCard({
   const labels = setLabels(sets);
   const type = exercise?.type ?? "weight_reps";
   const name = exercise?.name ?? "Unknown exercise";
+  const fields = fieldsFor(type);
 
   const [pulse, setPulse] = useState(0);
   const allDone = sets.length > 0 && sets.every((s) => s.completedAt !== null);
@@ -159,9 +160,20 @@ export function ExerciseCard({
           Target: {formatTarget(we)}
         </p>
       )}
-      <div className="mt-1 grid grid-cols-[2.75rem_minmax(3.25rem,1fr)_auto] gap-1">
+      <div
+        data-testid="set-header"
+        className="mt-1 grid items-center gap-1"
+        style={{ gridTemplateColumns: setGridTemplate(fields.length) }}
+      >
         <span className={headCls}>Set</span>
         <span className={headCls}>Previous</span>
+        {fields.map((f) => (
+          <span key={f} data-col={f} className={headCls}>
+            {fieldHeader(f, type, sets.map((s) => s.weightUnit))}
+          </span>
+        ))}
+        <span className={headCls} aria-hidden="true">✓</span>
+        <span className={headCls} aria-hidden="true" />
       </div>
       <ul>
         {sets.map((s, i) => (

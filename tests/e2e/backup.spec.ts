@@ -28,7 +28,8 @@ test("export JSON + CSV, restore into a clean profile", async ({ page, browser, 
   await page.getByLabel("Set 1 reps").fill("8");
   await page.getByLabel("Set 1 done").click();
   await expect(page.getByLabel("Set 1 done")).toBeChecked();
-  await page.getByRole("button", { name: "Finish" }).click();
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  await page.getByRole("button", { name: "Finish & Save" }).click();
   await expect(page.getByRole("button", { name: "Start workout" })).toBeVisible();
   await expect(page.getByTestId("backup-nudge")).toBeVisible();
 

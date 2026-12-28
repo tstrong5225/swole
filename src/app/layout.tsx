@@ -5,6 +5,7 @@ import { PersistOnce } from "@/components/PersistOnce";
 import { ResumeBanner } from "@/components/ResumeBanner";
 import { RegisterSW } from "@/components/RegisterSW";
 import { RestTimerBar } from "@/components/RestTimerBar";
+import { ACCENT_INIT_SCRIPT } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "Swole",
@@ -22,7 +23,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: ACCENT_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-dvh">
         <PersistOnce />
         <RegisterSW />
