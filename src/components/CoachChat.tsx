@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { buildCoachContext } from "@/lib/coachContext";
+import { type DataWindow } from "@/lib/dataWindow";
+import { useDataWindow } from "@/lib/useDataWindow";
 import {
   appendMessage,
   askCoach,
@@ -19,11 +21,15 @@ import {
 import { COACH_MAX_MESSAGE_CHARS, type CoachMode } from "@/lib/coachProtocol";
 import { parseCoachReply } from "@/lib/coachRoutine";
 import { useSeeded } from "@/lib/useSeeded";
+import { DataWindowPicker } from "./DataWindowPicker";
 import { RoutineCard } from "./RoutineCard";
 import { SafeText } from "./SafeText";
 import { SeedError } from "./SeedError";
 
 const CHIPS: { label: string; prompt: string; mode: CoachMode }[] = [
+  { label: "Today's Targets", prompt: "Give me Today's Targets: for each of my main lifts, the exact weight x reps and RIR to aim for in my next session, based on my last sessions, progression vs previous, and any plateau signals in the selected data window. Keep it numbers-backed and short.", mode: "analysis" },
+  { label: "Plateau & Deload Check", prompt: "Run a plateau and deload check on the selected data window: which lifts have gone 3+ sessions without progress, is fatigue building (RIR dropping, volume rising without e1RM gains), and do I need a deload? Cite the numbers and give a concrete plan.", mode: "analysis" },
+  { label: "Muscle Balance & Weak Points", prompt: "Check my muscle balance and weak points in the selected data window: push vs pull, upper vs lower, under-trained muscle groups and lagging rep ranges. Quote the ratios and tell me exactly what sets to add per week.", mode: "analysis" },
   { label: "Build my comeback routine for tomorrow", prompt: "Build my comeback routine for tomorrow. I'm starting to train again: give me a sensible ramp-up plan I can start right away.", mode: "routine" },
   { label: "Analyze my recent training & PRs", prompt: "Analyze my recent training and personal records. What's going well and what should I change?", mode: "analysis" },
   { label: "Spot plateaus & volume gaps", prompt: "Spot any plateaus and volume or muscle-group gaps in my training, and tell me how to fix them.", mode: "analysis" },
@@ -61,6 +67,12 @@ export function CoachChat() {
   const busy = useRef(false);
   const kb = useKeyboardInset();
   const [passcodeDraft, setPasscodeDraft] = useState("");
+  const [dw, setDw] = useDataWindow();
+  const dwKey = JSON.stringify(dw);
+  const dwRef = useRef<DataWindow>(dw);
+  useEffect(() => {
+    dwRef.current = dw;
+  }, [dw]);
   const threadRef = useRef<string | null>(null);
   const composer = useRef<HTMLFormElement>(null);
   const [composerH, setComposerH] = useState(72);
@@ -94,7 +106,7 @@ export function CoachChat() {
 
   const messages = useLiveQuery(() => (threadId ? listMessages(threadId) : []), [threadId]);
   const threads = useLiveQuery(() => listThreads(), []);
-  const summary = useLiveQuery(() => (seeded.status === "ready" ? buildCoachContext() : null), [seeded.status]);
+  const summary = useLiveQuery(() => (seeded.status === "ready" ? buildCoachContext(undefined, undefined, { window: JSON.parse(dwKey) as DataWindow }) : null), [seeded.status, dwKey]);
 
   const count = messages?.length ?? 0;
   useEffect(() => {
@@ -120,7 +132,7 @@ export function CoachChat() {
         const history = await listMessages(tid);
         // The latest user message lets the context include set-by-set detail for exercises it names.
         const lastUser = [...history].reverse().find((m) => m.role === "user")?.content;
-        const ctx = await buildCoachContext(undefined, undefined, { message: lastUser });
+        const ctx = await buildCoachContext(undefined, undefined, { message: lastUser, window: dwRef.current });
         const res = await askCoach(history, ctx, mode);
         // A reply for a chat that was deleted meanwhile is dropped (appendMessage returns null);
         // it never recreates the chat or steals the selection.
@@ -205,17 +217,25 @@ export function CoachChat() {
         </ul>
       )}
 
+      <div className="mt-3 rounded-xl border border-border bg-surface p-2" data-testid="coach-window">
+        <p className="mb-1 px-0.5 text-xs font-medium text-muted">Data window the Coach sees</p>
+        <DataWindowPicker value={dw} onChange={setDw} earliestMs={null} testId="coach-window-picker" />
+      </div>
+
       <details className="mt-3 rounded-xl border border-border bg-surface text-sm">
         <summary className="flex min-h-11 cursor-pointer items-center px-3 text-muted" data-testid="coach-data-badge">
           {counts
-            ? `Data shared with Coach: ${counts.workouts} ${counts.workouts === 1 ? "workout" : "workouts"} · ${counts.exercisesLogged} ${counts.exercisesLogged === 1 ? "exercise" : "exercises"} · ${counts.templates} ${counts.templates === 1 ? "template" : "templates"}`
+            ? `Data shared with Coach: ${counts.workouts} ${counts.workouts === 1 ? "workout" : "workouts"} · ${counts.exercisesLogged} ${counts.exercisesLogged === 1 ? "exercise" : "exercises"} · ${counts.templates} ${counts.templates === 1 ? "template" : "templates"}${summary?.dataWindow ? ` · ${summary.dataWindow.startDate} to ${summary.dataWindow.endDate}` : ""}`
             : "Data shared with Coach"}
         </summary>
         <div className="space-y-1 px-3 pb-3 text-muted">
           <p>When you send a message, Swole sends a compact summary to the AI provider configured on the server:</p>
           <ul className="list-disc pl-5">
-            <li>your last {Math.min(summary?.recentWorkouts.length ?? 0, 25)} finished workouts (sets, weights, reps, RIR, supersets)</li>
-            <li>personal records, weekly volume and muscle balance, plateau/trend checks</li>
+            <li>
+              only workouts inside your selected data window ({summary?.dataWindow?.label ?? "loading…"}): up to {Math.min(summary?.recentWorkouts.length ?? 0, 25)} recent finished workouts (sets, weights, reps, RIR, supersets)
+            </li>
+            <li>personal records, weekly volume, muscle and push/pull balance, rep-range bests, warm-up comparison, plateau/deload signals</li>
+            <li>your bodyweight entries in that window (if you logged any)</li>
             <li>saved templates and {summary?.availableExercises.names.length ?? 0} exercise names</li>
             <li>weights in {summary?.unit ?? "lbs"} (your Settings unit)</li>
           </ul>

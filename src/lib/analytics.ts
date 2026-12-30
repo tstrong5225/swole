@@ -33,7 +33,7 @@ export function setE1rmKg(s: WorkoutSet, type: ExerciseType): number | null {
 /** weight x reps in kg for one set (loaded exercise types only); 0 when either is missing. */
 export function setVolumeKg(s: WorkoutSet, type: ExerciseType): number {
   const w = toKg(s);
-  if (!isLoaded(type) || w === null || s.reps === null || w <= 0 || s.reps <= 0) return 0;
+  if (!isLoaded(type) || w === null || s.reps === null || !Number.isFinite(w) || !Number.isFinite(s.reps) || w <= 0 || s.reps <= 0) return 0;
   return w * s.reps;
 }
 
@@ -160,6 +160,8 @@ export interface SessionStats {
   /** Mean RIR across working sets that logged one; null if none. */
   avgRir: number | null;
   rirSets: number;
+  /** Most reps in any working set (null if none logged). */
+  topReps: number | null;
 }
 
 /** True if any session has at least one working (non-warm-up) set. */
@@ -196,6 +198,7 @@ export function sessionStats(s: ExSession): SessionStats {
     bestSet: bestSet ?? heaviest,
     avgRir: rirs.length ? rirs.reduce((a, b) => a + b, 0) / rirs.length : null,
     rirSets: rirs.length,
+    topReps: working.reduce<number | null>((m, w) => (w.reps !== null && Number.isFinite(w.reps) && w.reps > 0 && (m === null || w.reps > m) ? w.reps : m), null),
   };
 }
 

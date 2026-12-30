@@ -25,14 +25,14 @@ describe("coach structured analytics", () => {
     expect(a.volume.monthly.length).toBe(6);
     const chest = a.muscleSets.groups.find((g) => g.group === "Chest");
     expect(chest).toBeTruthy();
-    expect(chest!.last4Weeks.reduce((x, y) => x + y, 0)).toBe(4);
+    expect(chest!.perWeek.reduce((x, y) => x + y, 0)).toBe(4);
     const bench = a.exercises.find((e) => e.exercise === BENCH)!;
-    expect(bench.sessionsLast90d).toBe(2);
+    expect(bench.sessionsInWindow).toBe(2);
     expect(bench.e1rm!.latest).toBeGreaterThan(bench.e1rm!.first);
     expect(bench.e1rm!.changePct).toBeGreaterThan(0);
     expect(bench.rir).toMatchObject({ sessionsWithRir: 2 });
     expect(bench.rir!.latest).toBe(1.5);
-    expect(bench.allTimeBestE1rm).toBe(bench.e1rm!.best90d);
+    expect(bench.bestE1rm).toBe(bench.e1rm!.bestInWindow);
   });
 
   it("lists stalled lifts and omits progressing ones", async () => {

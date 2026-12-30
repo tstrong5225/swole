@@ -3,6 +3,8 @@ import { COACH_MAX_CONTEXT_CHARS } from "./coachProtocol";
 import { buildSessions, weekStart } from "./analytics";
 import { buildCoachAnalytics, type CoachAnalytics } from "./coachAnalytics";
 import { e1rm } from "./e1rm";
+import { toEntries } from "./bodyweight";
+import { inWindow, resolveWindow, type DataWindow } from "./dataWindow";
 import { convertWeight, roundTo } from "./units";
 import type { Exercise, WeightUnit, WorkoutSet } from "./types";
 
@@ -78,6 +80,8 @@ export interface CoachContext {
   /** Present only when whole sections were dropped to fit the request limit. */
   truncationNote?: string;
   availableExercises: { names: string[]; total: number; truncated: boolean; note: string };
+  /** The active Data Window (present when the user picked one): everything below is limited to this range. */
+  dataWindow?: { preset: string; label: string; startDate: string; endDate: string; days: number; priorStart: string | null };
   /** Structured working-set analytics (volume, muscle sets, trends, stalls, warm-up comparison, drilldown). */
   analytics: CoachAnalytics;
 }
@@ -140,9 +144,9 @@ export function fmtSet(s: SetView): string {
 export async function buildCoachContext(
   d: SwoleDB = db,
   now: number = Date.now(),
-  opts: { message?: string } = {},
+  opts: { message?: string; window?: DataWindow } = {},
 ): Promise<CoachContext> {
-  const [settings, workouts, wes, sets, exercises, equipment, muscles, routines, res] = await Promise.all([
+  const [settings, workouts, wes, sets, exercises, equipment, muscles, routines, res, bodyRows] = await Promise.all([
     d.settings.get(LOCAL_USER_ID),
     d.workout.toArray(),
     d.workoutExercise.toArray(),
@@ -152,6 +156,7 @@ export async function buildCoachContext(
     d.muscle.toArray(),
     d.routine.toArray(),
     d.routineExercise.toArray(),
+    d.bodyMetric.toArray(),
   ]);
   const unit: WeightUnit = settings?.weightUnit ?? "lbs";
   const exById = new Map(exercises.map((e) => [e.id, e]));
@@ -159,9 +164,14 @@ export async function buildCoachContext(
   void equipment;
 
   const liveWorkouts = workouts.filter(alive);
-  const finished = liveWorkouts
+  const finishedAll = liveWorkouts
     .filter((w) => w.endedAt !== null)
     .sort((a, b) => b.startedAt - a.startedAt);
+  const win = opts.window ? resolveWindow(opts.window, now, finishedAll.at(-1)?.startedAt ?? null) : null;
+  // With a Data Window, ONLY workouts inside it feed every section below.
+  const finished = win ? finishedAll.filter((w) => inWindow(w.startedAt, win)) : finishedAll;
+  const refEnd = win ? Math.min(now, win.effEndMs) : now;
+  const volWeeks = win ? Math.min(12, Math.max(2, Math.round((weekStart(refEnd) - weekStart(win.effStartMs)) / (7 * DAY)) + 1)) : VOLUME_WEEKS;
   const finishedIds = new Set(finished.map((w) => w.id));
   const liveWes = wes.filter((x) => alive(x) && finishedIds.has(x.workoutId));
   const weIds = new Set(liveWes.map((x) => x.id));
@@ -221,8 +231,8 @@ export async function buildCoachContext(
   const recentWorkouts: CoachContext["recentWorkouts"] = [];
   const weekly = new Map<number, { workouts: number; sets: number; volume: number }>();
   const muscleSets = new Map<string, number>();
-  const balanceFrom = now - BALANCE_WEEKS * 7 * DAY;
-  const volumeFrom = weekStart(now) - (VOLUME_WEEKS - 1) * 7 * DAY;
+  const balanceFrom = win ? -Infinity : now - BALANCE_WEEKS * 7 * DAY;
+  const volumeFrom = weekStart(refEnd) - (volWeeks - 1) * 7 * DAY;
   const bump = (cur: Rec | undefined, value: number, at: number, extra: Partial<Rec> = {}): Rec =>
     cur === undefined || value > cur.value ? { value, at, ...extra } : cur;
 
@@ -346,7 +356,7 @@ export async function buildCoachContext(
     });
 
   const weeklyVolume: CoachContext["weeklyVolume"] = [];
-  for (let i = 0; i < VOLUME_WEEKS; i++) {
+  for (let i = 0; i < volWeeks; i++) {
     const ws = volumeFrom + i * 7 * DAY;
     // DST-safe: re-derive Monday from a noon timestamp inside the week.
     const key = weekStart(ws + 12 * 3600_000);
@@ -383,7 +393,7 @@ export async function buildCoachContext(
   };
   const trends: CoachContext["trends"] = [];
   for (const [id, list] of sessions) {
-    const recentEnough = now - list[list.length - 1].at <= 8 * 7 * DAY;
+    const recentEnough = refEnd - list[list.length - 1].at <= 8 * 7 * DAY;
     if (!recentEnough) continue;
     const ex = exById.get(id)!;
     for (const c of CANDS[ex.type]) {
@@ -458,14 +468,18 @@ export async function buildCoachContext(
     unit,
     now,
     opts.message,
+    { window: win ?? undefined, bodyweight: toEntries(bodyRows) },
   );
-  const lastAt = finished[0]?.startedAt ?? null;
+  const lastAt = finishedAll[0]?.startedAt ?? null;
   const exercisesLogged = sessions.size;
   const ctx: CoachContext = {
     generatedAt: new Date(now).toISOString(),
     today: `${WEEKDAYS[new Date(now).getDay()]} ${ymd(now)}`,
     unit,
-    unitNote: `All weights are in ${unit}; sets logged in the other unit were converted. Warm-up sets are excluded from these working-set stats (see analytics for the warm-up comparison). e1RM = Epley estimate (reps 1-10 only). BW = bodyweight set with no added weight; "BW+25" = 25 added. "assist 30" = 30 of assistance (less is better). Durations are seconds. Trends compare one measurement only (e.g. e1RM, or top weight when e1RM isn't available) and need 3+ comparable sessions.`,
+    ...(win
+      ? { dataWindow: { preset: win.preset, label: win.label, startDate: win.startDate, endDate: win.endDate, days: win.spanDays, priorStart: win.priorStartMs === null ? null : ymd(win.priorStartMs) } }
+      : {}),
+    unitNote: `${win ? `DATA WINDOW: ${win.label}. Every workout, record, trend, volume and analytics number below comes ONLY from workouts in this range (counts.workouts is the number inside it). daysSinceLastWorkout is the one exception: it is measured from the user's latest workout overall. ` : ""}All weights are in ${unit}; sets logged in the other unit were converted. Warm-up sets are excluded from these working-set stats (see analytics for the warm-up comparison). e1RM = Epley estimate (reps 1-10 only). BW = bodyweight set with no added weight; "BW+25" = 25 added. "assist 30" = 30 of assistance (less is better). Durations are seconds. Trends compare one measurement only (e.g. e1RM, or top weight when e1RM isn't available) and need 3+ comparable sessions.`,
     counts: { workouts: finished.length, exercisesLogged, libraryExercises: library.length, templates: liveRoutines.length },
     workoutInProgress: liveWorkouts.some((w) => w.endedAt === null),
     daysSinceLastWorkout: lastAt === null ? null : Math.max(0, Math.floor((now - lastAt) / DAY)),
@@ -509,6 +523,13 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
           ...input.analytics,
           exercises: [...input.analytics.exercises],
           stalledLifts: [...input.analytics.stalledLifts],
+          relativeStrength: [...(input.analytics.relativeStrength ?? [])],
+          repRangePrs: (input.analytics.repRangePrs ?? []).map((r) => ({ ...r, brackets: [...r.brackets] })),
+          lastSessions: [...(input.analytics.lastSessions ?? [])],
+          signals: input.analytics.signals
+            ? { plateaus: [...input.analytics.signals.plateaus], deload: { ...input.analytics.signals.deload, reasons: [...input.analytics.signals.deload.reasons] } }
+            : input.analytics.signals,
+          bodyweight: input.analytics.bodyweight ? { ...input.analytics.bodyweight, series: [...input.analytics.bodyweight.series] } : input.analytics.bodyweight,
           warmupComparison: { ...input.analytics.warmupComparison, byExercise: [...input.analytics.warmupComparison.byExercise] },
           drilldown: input.analytics.drilldown?.map((d) => ({ ...d, sessions: [...d.sessions] })),
         }
@@ -525,6 +546,11 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
   const an = ctx.analytics;
   if (an) {
     while (size() > max && an.drilldown?.some((d) => d.sessions.length > 2)) an.drilldown.forEach((d) => d.sessions.length > 2 && d.sessions.pop());
+    while (size() > max && an.repRangePrs.length > 0) an.repRangePrs.pop();
+    while (size() > max && an.lastSessions.length > 3) an.lastSessions.pop();
+    while (size() > max && an.relativeStrength.length > 2) an.relativeStrength.pop();
+    while (size() > max && an.bodyweight && an.bodyweight.series.length > 3) an.bodyweight.series.shift();
+    while (size() > max && an.signals.plateaus.length > 3) an.signals.plateaus.pop();
     while (size() > max && an.exercises.length > 6) an.exercises.pop();
     while (size() > max && an.warmupComparison.byExercise.length > 0) an.warmupComparison.byExercise.pop();
     while (size() > max && an.stalledLifts.length > 3) an.stalledLifts.pop();
@@ -551,6 +577,11 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
   if (an && size() > max) {
     an.exercises = [];
     an.stalledLifts = [];
+    an.lastSessions = [];
+    an.repRangePrs = [];
+    an.relativeStrength = [];
+    an.bodyweight = null;
+    an.signals = { plateaus: [], deload: { recommended: an.signals.deload.recommended, reasons: an.signals.deload.reasons.slice(0, 1) } };
     an.volume = { ...an.volume, weekly: an.volume.weekly.slice(-4), monthly: [] };
     an.muscleSets = { ...an.muscleSets, groups: [] };
     ctx.truncationNote = "Some sections were left out to keep the request small.";

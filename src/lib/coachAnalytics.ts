@@ -12,9 +12,13 @@ import {
   volumeBuckets,
   volumeDeltaPct,
   warmupImpact,
+  weekStart,
   type ExSession,
   type SessionStats,
 } from "./analytics";
+import { bodyweightInWindow, bodyweightKgAt, relativeStrength, summarizeBodyweight, type BodyweightEntry } from "./bodyweight";
+import { inWindow, toYmd, type ResolvedWindow, resolveWindow } from "./dataWindow";
+import { computeBalance, computeWarmupRoi, progressionBadges, repRangeCurve, sessionsWithoutProgress, type BalancePair } from "./insights";
 import { convertWeight, roundTo } from "./units";
 import type { Exercise, WeightUnit, WorkoutSet } from "./types";
 
@@ -33,15 +37,22 @@ export const MAX_DRILLDOWN_EXERCISES = 2;
 export const MAX_DRILLDOWN_SESSIONS = 6;
 const MAX_SETS_SHOWN = 10;
 const MAX_MUSCLE_GROUPS = 14;
+const MAX_WEEK_BUCKETS = 26;
+const MAX_MONTH_BUCKETS = 12;
+const MAX_PLATEAUS = 6;
+const MAX_REL_STRENGTH = 8;
+const MAX_REP_RANGE_EXERCISES = 6;
+const MAX_LAST_SESSIONS = 8;
+const MAX_BW_POINTS = 12;
+/** A fall of at least this many RIR across recent sessions signals building fatigue. */
+const RIR_DROP = 1;
 
-const ymd = (ms: number) => {
-  const d = new Date(ms);
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
-};
+const ymd = toYmd;
 
 export interface CoachAnalytics {
   note: string;
+  /** The active Data Window; everything below is computed from sessions inside it. Absent = default last 90 days / 12 weeks. */
+  window?: { preset: string; label: string; startDate: string; endDate: string; days: number };
   volume: {
     /** Working-set volume (weight x reps, user unit). Oldest first; the last week is the current (partial) week. */
     weekly: { weekStart: string; volume: number; workingSets: number; workouts: number }[];
@@ -51,32 +62,68 @@ export interface CoachAnalytics {
   };
   muscleSets: {
     currentWeekStart: string;
-    /** Working sets per body part: this week and the average of the last 4 weeks (incl. this one). */
-    groups: { group: string; currentWeek: number; avgPerWeekLast4: number; last4Weeks: number[] }[];
+    /** Number of week columns in `perWeek`. */
+    weeks: number;
+    /** Working sets per body part: the latest week, the average per week over the window, and each week (oldest first). */
+    groups: { group: string; currentWeek: number; avgPerWeek: number; perWeek: number[] }[];
   };
   exercises: {
     exercise: string;
-    sessionsLast90d: number;
+    sessionsInWindow: number;
     lastTrained: string;
-    e1rm: { first: number; latest: number; best90d: number; changePct: number | null } | null;
+    e1rm: { first: number; latest: number; bestInWindow: number; changePct: number | null } | null;
     volume: { first: number; latest: number; changePct: number | null } | null;
-    allTimeBestE1rm: number | null;
-    /** Mean RIR over working sets that logged it (last 90d); omitted when never logged. */
-    rir?: { avg90d: number; latest: number; sessionsWithRir: number };
+    /** Best e1RM among the sessions in the window (same as e1rm.bestInWindow). */
+    bestE1rm: number | null;
+    /** Mean RIR over working sets that logged it (in the window); omitted when never logged. */
+    rir?: { avgInWindow: number; latest: number; sessionsWithRir: number };
   }[];
   stalledLifts: { exercise: string; daysSince: number; lastE1rm: number | null; bestE1rm: number | null }[];
   warmupComparison: {
     /** Sessions pooled across exercises. */
     overall: ComparisonRow | null;
-    byExercise: ({ exercise: string } & ComparisonRow)[];
+    /** Ranked by e1RM delta (best first); verdict: helps / neutral (|delta| <= 2%) / hurts. */
+    byExercise: ({ exercise: string; verdict: string } & ComparisonRow)[];
+    /** Exercises with some, but not yet 2+, sessions on each side (still building data). */
+    exercisesBuildingData: number;
     note: string;
   };
+  /** Push vs Pull and Upper vs Lower working-set / volume ratios in the window, with plain-English callouts. */
+  balance: { pushPull: BalanceOut; upperLower: BalanceOut };
+  /** Bodyweight log inside the window; null when there are no entries. */
+  bodyweight: { entries: number; latest: number; latestDate: string; changeInWindow: number | null; series: { date: string; value: number }[] } | null;
+  /** Best in-window e1RM divided by bodyweight (needs a bodyweight entry). */
+  relativeStrength: { exercise: string; e1rm: number; bodyweight: number; ratio: number }[];
+  /** Best working-set weight per rep bracket in the window (most-trained exercises). */
+  repRangePrs: { exercise: string; brackets: { reps: string; best: number; repsAtBest: number; date: string }[] }[];
+  /** Plateau / deload signals from the sessions in the window. */
+  signals: {
+    plateaus: { exercise: string; sessionsWithoutProgress: number; lastE1rm: number | null; bestE1rm: number | null }[];
+    deload: { recommended: boolean; reasons: string[] };
+  };
+  /** Latest session per recently trained exercise: use for "Today's Targets" (beat these numbers). */
+  lastSessions: { exercise: string; date: string; working: string[]; vsPrevious: string; changePct: number | null }[];
   /** Set-by-set detail for exercises the user's latest message mentions. */
   drilldown?: {
     exercise: string;
     sessions: { date: string; warmups: string[]; working: string[]; topE1rm: number | null; volume: number }[];
   }[];
 }
+
+export interface BalanceOut {
+  pushOrUpperSets: number;
+  pullOrLowerSets: number;
+  ratio: number | null;
+  volumeRatio: number | null;
+  callout: string;
+}
+const balanceOut = (b: BalancePair): BalanceOut => ({
+  pushOrUpperSets: b.aSets,
+  pullOrLowerSets: b.bSets,
+  ratio: b.setRatio === null ? null : roundTo(b.setRatio, 2),
+  volumeRatio: b.volumeRatio === null ? null : roundTo(b.volumeRatio, 2),
+  callout: b.callout,
+});
 
 interface ComparisonRow {
   sessionsWithWarmup: number;
@@ -143,16 +190,29 @@ export function buildCoachAnalytics(
   unit: WeightUnit,
   now: number,
   message?: string,
+  opts: { window?: ResolvedWindow; bodyweight?: BodyweightEntry[] } = {},
 ): CoachAnalytics {
+  const win = opts.window ?? null;
+  // Windowed: ONLY sessions inside the window are used. Default: everything, summarised as 90 days / 12 weeks.
+  const all = win ? sessions.filter((s) => inWindow(s.date, win)) : sessions;
+  sessions = all;
+  const rw = win ?? resolveWindow({ preset: "90d" }, now);
+  const end = win ? Math.min(now, win.effEndMs) : now;
+  const spanWeeks = (weekStart(end) - weekStart(rw.effStartMs)) / (7 * DAY);
+  const weekCount = win ? Math.min(MAX_WEEK_BUCKETS, Math.max(2, Math.round(spanWeeks) + 1)) : ANALYTICS_WEEKS;
+  const monthCount = win
+    ? Math.min(MAX_MONTH_BUCKETS, Math.max(1, (new Date(end).getFullYear() - new Date(rw.effStartMs).getFullYear()) * 12 + new Date(end).getMonth() - new Date(rw.effStartMs).getMonth() + 1))
+    : ANALYTICS_MONTHS;
+  const muscleWeeks = win ? Math.min(12, weekCount) : 4;
   const u1 = (kg: number) => roundTo(fromKg(kg, unit), 1);
   const name = (id: string) => exercises.get(id)?.name ?? "Unknown exercise";
-  const weekly = volumeBuckets(sessions, "week", ANALYTICS_WEEKS, now);
-  const monthly = volumeBuckets(sessions, "month", ANALYTICS_MONTHS, now);
-  const mus = muscleSetsByWeek(sessions, exercises, muscles, 4, now);
+  const weekly = volumeBuckets(sessions, "week", weekCount, end);
+  const monthly = volumeBuckets(sessions, "month", monthCount, end);
+  const mus = muscleSetsByWeek(sessions, exercises, muscles, muscleWeeks, end);
 
   const ids = [...new Set(sessions.map((s) => s.exerciseId))];
   const statsOf = new Map(ids.map((id) => [id, exerciseStats(sessions, id)]));
-  const since = now - 90 * DAY;
+  const since = win ? win.startMs : now - 90 * DAY;
 
   const exOut: CoachAnalytics["exercises"] = [];
   for (const id of ids) {
@@ -165,13 +225,13 @@ export function buildCoachAnalytics(
     const bests = allTimeBests(all);
     exOut.push({
       exercise: name(id),
-      sessionsLast90d: recent.length,
+      sessionsInWindow: recent.length,
       lastTrained: ymd(recent[recent.length - 1].date),
       e1rm: e.length
         ? {
             first: u1(e[0].topE1rmKg!),
             latest: u1(e[e.length - 1].topE1rmKg!),
-            best90d: u1(Math.max(...e.map((s) => s.topE1rmKg!))),
+            bestInWindow: u1(Math.max(...e.map((s) => s.topE1rmKg!))),
             changePct: e.length > 1 ? pctDelta(e[e.length - 1].topE1rmKg, e[0].topE1rmKg) : null,
           }
         : null,
@@ -182,11 +242,11 @@ export function buildCoachAnalytics(
             changePct: v.length > 1 ? pctDelta(v[v.length - 1].volumeKg, v[0].volumeKg) : null,
           }
         : null,
-      allTimeBestE1rm: bests.e1rmKg === null ? null : u1(bests.e1rmKg),
+      bestE1rm: bests.e1rmKg === null ? null : u1(bests.e1rmKg),
       ...(rirs.length
         ? {
             rir: {
-              avg90d: roundTo(rirs.reduce((a, s) => a + s.avgRir!, 0) / rirs.length, 1),
+              avgInWindow: roundTo(rirs.reduce((a, s) => a + s.avgRir!, 0) / rirs.length, 1),
               latest: roundTo(rirs[rirs.length - 1].avgRir!, 1),
               sessionsWithRir: rirs.length,
             },
@@ -194,16 +254,16 @@ export function buildCoachAnalytics(
         : {}),
     });
   }
-  exOut.sort((a, b) => b.sessionsLast90d - a.sessionsLast90d || b.lastTrained.localeCompare(a.lastTrained));
+  exOut.sort((a, b) => b.sessionsInWindow - a.sessionsInWindow || b.lastTrained.localeCompare(a.lastTrained));
 
   const pooled = ids.flatMap((id) => statsOf.get(id)!.filter((s) => s.date >= since));
-  const perEx = ids
-    .map((id) => {
-      const row = comparison(statsOf.get(id)!.filter((s) => s.date >= since), unit, 2);
-      return row ? { exercise: name(id), ...row } : null;
+  const roi = computeWarmupRoi(sessions, exercises, rw);
+  const perEx = roi.rows
+    .map((r) => {
+      const row = comparison(statsOf.get(r.exerciseId)!.filter((s) => s.date >= since), unit, 2);
+      return row ? { exercise: r.name, verdict: r.verdict, ...row } : null;
     })
     .filter((r): r is NonNullable<typeof r> => r !== null)
-    .sort((a, b) => b.sessionsWithWarmup + b.sessionsWithoutWarmup - (a.sessionsWithWarmup + a.sessionsWithoutWarmup))
     .slice(0, MAX_WARMUP_EXERCISES);
 
   const candidates = ids.map((id) => ({ id, name: name(id), lastAt: statsOf.get(id)!.at(-1)?.date ?? 0 }));
@@ -226,8 +286,83 @@ export function buildCoachAnalytics(
   }));
 
   const wkStart = weekly[weekly.length - 1]?.start ?? now;
+
+  // ---- proactive signals ------------------------------------------------------------------------
+  const badgesOf = new Map(ids.map((id) => [id, progressionBadges(statsOf.get(id)!)]));
+  const plateaus: CoachAnalytics["signals"]["plateaus"] = [];
+  const rirReasons: string[] = [];
+  for (const id of ids) {
+    const st = statsOf.get(id)!.filter((s) => s.workingSets > 0);
+    const run = sessionsWithoutProgress(badgesOf.get(id)!);
+    if (run >= 3) {
+      const e = st.filter((s) => s.topE1rmKg !== null);
+      plateaus.push({
+        exercise: name(id),
+        sessionsWithoutProgress: run,
+        lastE1rm: e.length ? u1(e[e.length - 1].topE1rmKg!) : null,
+        bestE1rm: e.length ? u1(Math.max(...e.map((s) => s.topE1rmKg!))) : null,
+      });
+    }
+    const rs = st.filter((s) => s.avgRir !== null);
+    if (rs.length >= 5) {
+      const recent = rs.slice(-3);
+      const earlier = rs.slice(0, -3);
+      const mean = (xs: SessionStats[]) => xs.reduce((a, x) => a + x.avgRir!, 0) / xs.length;
+      const drop = mean(earlier) - mean(recent);
+      const lastBadges = badgesOf.get(id)!.slice(-3);
+      if (drop >= RIR_DROP && !lastBadges.some((b) => b.verdict === "up"))
+        rirReasons.push(`${name(id)}: avg RIR fell ${roundTo(mean(earlier), 1)} -> ${roundTo(mean(recent), 1)} over the last 3 sessions without e1RM progress`);
+    }
+  }
+  plateaus.sort((a, b) => b.sessionsWithoutProgress - a.sessionsWithoutProgress || a.exercise.localeCompare(b.exercise));
+  const deloadReasons = [
+    ...(plateaus.length >= 3 ? [`${plateaus.length} lifts have gone 3+ sessions without progress`] : []),
+    ...rirReasons.slice(0, 4),
+  ];
+
+  const balance = computeBalance(sessions, exercises, muscles, rw);
+  const bwAll = opts.bodyweight ?? [];
+  const bwWin = win ? bodyweightInWindow(bwAll, win) : bodyweightInWindow(bwAll, rw);
+  const bwSummary = summarizeBodyweight(bwWin);
+  const relStrength: CoachAnalytics["relativeStrength"] = [];
+  if (bwWin.length) {
+    for (const id of ids) {
+      const best = statsOf.get(id)!.filter((s) => s.topE1rmKg !== null && s.date >= since).sort((a, b) => b.topE1rmKg! - a.topE1rmKg!)[0];
+      if (!best) continue;
+      const bw = bodyweightKgAt(bwWin, best.date);
+      const ratio = relativeStrength(best.topE1rmKg, bw);
+      if (ratio !== null && bw !== null) relStrength.push({ exercise: name(id), e1rm: u1(best.topE1rmKg!), bodyweight: u1(bw), ratio });
+    }
+    relStrength.sort((a, b) => b.ratio - a.ratio);
+  }
+
+  const repRangePrs: CoachAnalytics["repRangePrs"] = [];
+  for (const row of exOut.slice(0, MAX_REP_RANGE_EXERCISES)) {
+    const id = ids.find((x) => name(x) === row.exercise);
+    if (!id) continue;
+    const curve = repRangeCurve(sessions, id, rw);
+    const brackets = curve.brackets.filter((b) => b.bestKg !== null).map((b) => ({ reps: b.label, best: u1(b.bestKg!), repsAtBest: b.reps!, date: ymd(b.date!) }));
+    if (brackets.length) repRangePrs.push({ exercise: row.exercise, brackets });
+  }
+
+  const VERB: Record<string, string> = { first: "baseline", up: "beat previous", same: "matched previous", down: "slightly below previous", bigDown: "well below previous" };
+  const lastSessions: CoachAnalytics["lastSessions"] = [];
+  for (const row of exOut.slice(0, MAX_LAST_SESSIONS)) {
+    const id = ids.find((x) => name(x) === row.exercise);
+    const last = id ? sessions.filter((s) => s.exerciseId === id).at(-1) : undefined;
+    if (!id || !last) continue;
+    const badge = badgesOf.get(id)!.at(-1);
+    lastSessions.push({
+      exercise: row.exercise,
+      date: ymd(last.date),
+      working: last.sets.filter(isWorking).slice(0, 6).map((x) => fmtSetText(x, unit)),
+      vsPrevious: badge ? VERB[badge.verdict] : "baseline",
+      changePct: badge?.pct ?? null,
+    });
+  }
   return {
-    note: `Volume = sum of weight x reps over WORKING sets only, in ${unit}. Warm-up sets are excluded from e1RM, PRs, volume and set counts; they are compared separately in warmupComparison and listed in drilldown. Muscle sets count each working set once per primary body part. stalledLifts = 3+ sessions with no e1RM or volume progress. avgRir is the mean RIR of sets where it was logged. Null/absent = not enough data.`,
+    ...(win ? { window: { preset: win.preset, label: win.label, startDate: win.startDate, endDate: win.endDate, days: win.spanDays } } : {}),
+    note: `${win ? `ALL numbers below cover only the active Data Window ${win.startDate} to ${win.endDate} (${win.preset}); nothing outside it is included. Keys named ...InWindow refer to it. ` : "No Data Window selected: exercises/warm-ups cover the last 90 days, volume 12 weeks. "}Volume = sum of weight x reps over WORKING sets only, in ${unit}. Warm-up sets are excluded from e1RM, PRs, volume and set counts; they are compared separately in warmupComparison and listed in drilldown. Muscle sets count each working set once per primary body part. stalledLifts = 3+ sessions with no e1RM or volume progress. signals.plateaus = 3+ consecutive sessions that did not beat the previous one; signals.deload.reasons cite plateaus and RIR falling without progress. balance ratios are working sets (callouts are plain-English). relativeStrength = best e1RM / bodyweight. lastSessions = latest working sets to beat for today's targets. avgRir is the mean RIR of sets where it was logged. Null/absent = not enough data.`,
     volume: {
       weekly: weekly.map((b) => ({ weekStart: ymd(b.start), volume: Math.round(fromKg(b.volumeKg, unit)), workingSets: b.workingSets, workouts: b.workouts })),
       monthly: monthly.map((b) => ({ month: ymd(b.start).slice(0, 7), volume: Math.round(fromKg(b.volumeKg, unit)), workingSets: b.workingSets })),
@@ -235,15 +370,16 @@ export function buildCoachAnalytics(
     },
     muscleSets: {
       currentWeekStart: ymd(wkStart),
+      weeks: muscleWeeks,
       groups: mus.rows.slice(0, MAX_MUSCLE_GROUPS).map((r) => ({
         group: r.group.slice(0, 40),
         currentWeek: r.perWeek[r.perWeek.length - 1],
-        avgPerWeekLast4: roundTo(r.total / 4, 1),
-        last4Weeks: r.perWeek,
+        avgPerWeek: roundTo(r.total / (win ? Math.max(1, rw.spanDays / 7) : 4), 1),
+        perWeek: r.perWeek,
       })),
     },
     exercises: exOut.slice(0, MAX_EXERCISES),
-    stalledLifts: stalledLifts(sessions, now)
+    stalledLifts: stalledLifts(sessions, end, win ? win.spanDays + 1 : 90)
       .slice(0, MAX_STALLED)
       .map((s) => ({
         exercise: name(s.exerciseId),
@@ -254,8 +390,23 @@ export function buildCoachAnalytics(
     warmupComparison: {
       overall: comparison(pooled, unit, 3),
       byExercise: perEx,
-      note: "Last 90 days, working-set numbers only. A row appears only with 2+ sessions with AND without warm-ups per exercise (3+ overall); otherwise there is not enough data to compare. Correlation, not proof.",
+      exercisesBuildingData: roi.building.length,
+      note: "In the data window (default: last 90 days), working-set numbers only. A row appears only with 2+ sessions with AND without warm-ups per exercise (3+ overall); otherwise there is not enough data to compare. Correlation, not proof.",
     },
+    balance: { pushPull: balanceOut(balance.pushPull), upperLower: balanceOut(balance.upperLower) },
+    bodyweight: bwSummary.latestKg === null
+      ? null
+      : {
+          entries: bwSummary.count,
+          latest: u1(bwSummary.latestKg),
+          latestDate: ymd(bwSummary.latestAt!),
+          changeInWindow: bwSummary.changeKg === null ? null : roundTo(fromKg(bwSummary.changeKg, unit), 1),
+          series: bwWin.slice(-MAX_BW_POINTS).map((e) => ({ date: ymd(e.at), value: u1(e.kg) })),
+        },
+    relativeStrength: relStrength.slice(0, MAX_REL_STRENGTH),
+    repRangePrs,
+    signals: { plateaus: plateaus.slice(0, MAX_PLATEAUS), deload: { recommended: deloadReasons.length > 0, reasons: deloadReasons } },
+    lastSessions,
     ...(drill.length ? { drilldown: drill } : {}),
   };
 }

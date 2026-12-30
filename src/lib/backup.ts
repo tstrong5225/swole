@@ -28,6 +28,12 @@ export const BACKUP_TABLES = [
   "settings",
 ] as const;
 export type BackupTable = (typeof BACKUP_TABLES)[number];
+/**
+ * Tables that older backup files may not contain at all (the Bodyweight log was added later). A
+ * missing table is treated as "no rows" and is left untouched on restore (never cleared), so
+ * restoring an older backup can't wipe bodyweight entries that exist on this device.
+ */
+const OPTIONAL_TABLES: readonly BackupTable[] = ["bodyMetric"];
 /** Tables that also hold unmodified seed rows (omitted from backups, re-seeded on restore). */
 const SEEDED: readonly BackupTable[] = ["exercise", "equipment", "muscle"];
 
@@ -198,11 +204,12 @@ export function validateBackup(obj: unknown, currentSchemaVersion: number = db.v
   const tables = obj.tables;
   for (const t of BACKUP_TABLES) {
     const rows = tables[t];
+    if (rows === undefined && OPTIONAL_TABLES.includes(t)) continue;
     if (!Array.isArray(rows)) {
       err(`tables.${t} is missing or not an array.`);
       continue;
     }
-    if (isObj(obj.counts) && obj.counts[t] !== rows.length) {
+    if (isObj(obj.counts) && !(obj.counts[t] === undefined && OPTIONAL_TABLES.includes(t)) && obj.counts[t] !== rows.length) {
       err(`counts.${t} (${String(obj.counts[t])}) does not match ${rows.length} rows; file may be truncated.`);
     }
     const spec = SPECS[t];
@@ -314,7 +321,8 @@ export async function restoreBackup(
     }
   }
   const rows = {} as Record<BackupTable, Row[]>;
-  for (const t of BACKUP_TABLES) rows[t] = backup.tables[t].map((r) => pick(t, r));
+  const present = (t: BackupTable) => Array.isArray(backup.tables[t]);
+  for (const t of BACKUP_TABLES) rows[t] = (backup.tables[t] ?? []).map((r) => pick(t, r));
   const applied = {} as Record<BackupTable, number>;
   const tableObjs = BACKUP_TABLES.map((t) => database.table(t) as Table<Row, string>);
 
@@ -324,6 +332,10 @@ export async function restoreBackup(
         await database.coachThread.clear();
         await database.coachMessage.clear();
         for (const t of BACKUP_TABLES) {
+          if (!present(t)) {
+            applied[t] = 0; // optional table absent from an older backup: keep what is on this device
+            continue;
+          }
           await database.table(t).clear();
           await database.table(t).bulkPut(rows[t]);
           applied[t] = rows[t].length;
@@ -344,7 +356,7 @@ export async function restoreBackup(
       for (const t of BACKUP_TABLES) {
         const table = database.table(t) as Table<Row, string>;
         const existing = await table.bulkGet(rows[t].map((r) => r.id));
-        const raw = backup.tables[t] as unknown as Record<string, unknown>[];
+        const raw = (backup.tables[t] ?? []) as unknown as Record<string, unknown>[];
         const wins = rows[t]
           .map((r, i) => {
             const ex = existing[i];
@@ -367,7 +379,7 @@ export async function restoreBackup(
     return { ok: false, errors: [`Restore failed and nothing was changed: ${e instanceof Error ? e.message : String(e)}`] };
   }
 
-  const result: RestoreResult = { ok: true, mode: opts.mode, counts: { ...backup.counts }, applied };
+  const result: RestoreResult = { ok: true, mode: opts.mode, counts: Object.fromEntries(BACKUP_TABLES.map((t) => [t, rows[t].length])) as Record<BackupTable, number>, applied };
   try {
     await seedIfNeeded(database, opts.loadSeed);
   } catch (e) {
