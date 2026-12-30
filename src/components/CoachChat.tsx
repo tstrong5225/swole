@@ -118,7 +118,9 @@ export function CoachChat() {
         }
         if (!tid) return;
         const history = await listMessages(tid);
-        const ctx = await buildCoachContext();
+        // The latest user message lets the context include set-by-set detail for exercises it names.
+        const lastUser = [...history].reverse().find((m) => m.role === "user")?.content;
+        const ctx = await buildCoachContext(undefined, undefined, { message: lastUser });
         const res = await askCoach(history, ctx, mode);
         // A reply for a chat that was deleted meanwhile is dropped (appendMessage returns null);
         // it never recreates the chat or steals the selection.

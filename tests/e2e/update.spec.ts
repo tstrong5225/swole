@@ -56,20 +56,20 @@ test("set table headers line up with their columns; no duplicate unit; muted che
   await expect(h("REPS")).toBeVisible();
   const pairs: [string, ReturnType<Page["locator"]>][] = [
     ["Set", page.getByRole("button", { name: /^Set 1 type/ })],
-    ["Previous", page.getByRole("button", { name: "Copy previous set" })],
+    ["Prev", page.getByRole("button", { name: "Copy previous set" })],
     ["LBS", page.getByLabel("Set 1 weight")],
     ["REPS", page.getByLabel("Set 1 reps")],
     ["✓", page.getByLabel("Set 1 done")],
   ];
   for (const [text, col] of pairs) {
-    const hc = await center(text === "✓" ? header.getByText("✓") : h(text.toUpperCase() === "SET" ? "Set" : text === "Previous" ? "Previous" : text));
+    const hc = await center(text === "✓" ? header.getByText("✓") : h(text.toUpperCase() === "SET" ? "Set" : text === "Prev" ? "Prev" : text));
     const cc = await center(col);
     expect(Math.abs(hc.x - cc.x), text).toBeLessThanOrEqual(3);
     expect(hc.left).toBeGreaterThanOrEqual(cc.left - 1);
     expect(hc.right).toBeLessThanOrEqual(cc.right + 1);
   }
   // PREVIOUS is no longer over the weight input
-  const prev = await center(h("Previous"));
+  const prev = await center(h("Prev"));
   const weight = await center(page.getByLabel("Set 1 weight"));
   expect(Math.abs(prev.x - weight.x)).toBeGreaterThan(20);
 

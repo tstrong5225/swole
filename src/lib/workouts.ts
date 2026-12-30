@@ -3,6 +3,7 @@ import {
   defaultWorkoutName,
   gatherOrder,
   hasData,
+  isValidRir,
   missingForComplete,
   moveInOrder,
   pickPreviousSet,
@@ -22,7 +23,7 @@ const tables = (d: SwoleDB) => [
 const alive = <T extends { deletedAt: number | null }>(r: T) =>
   r.deletedAt === null;
 const isActive = (w: Workout) => w.deletedAt === null && w.endedAt === null;
-const isRir = (n: number) => Number.isInteger(n) && n >= 0 && n <= 5;
+const isRir = isValidRir;
 const stamp = (now: number) => ({ deletedAt: now, updatedAt: now });
 
 export type Result = { ok: true } | { ok: false; reason: string };
@@ -97,6 +98,39 @@ export async function previousSetFor(
       a.order - b.order,
   );
   return pickPreviousSet(sets);
+}
+
+/**
+ * Completed sets of `exerciseId` from the most recent finished, non-deleted workout (other than
+ * `excludeWorkoutId`) that has any, in session order (exercise order, then set order). Used to match
+ * each current set row to the same-numbered set last time (see `matchPreviousSets`).
+ */
+export async function previousSessionSets(
+  exerciseId: string,
+  excludeWorkoutId?: string,
+  d: SwoleDB = db,
+): Promise<WorkoutSet[]> {
+  const wes = await d.workoutExercise
+    .where("exerciseId")
+    .equals(exerciseId)
+    .filter((x) => alive(x) && x.workoutId !== excludeWorkoutId)
+    .toArray();
+  if (!wes.length) return [];
+  const workouts = (await d.workout.bulkGet([...new Set(wes.map((x) => x.workoutId))]))
+    .filter((w): w is Workout => !!w && alive(w) && w.endedAt !== null)
+    .sort((a, b) => b.startedAt - a.startedAt);
+  for (const w of workouts) {
+    const mine = wes.filter((x) => x.workoutId === w.id).sort((a, b) => a.order - b.order);
+    const sets = await d.workoutSet
+      .where("workoutExerciseId")
+      .anyOf(mine.map((x) => x.id))
+      .filter((s) => alive(s) && s.completedAt !== null)
+      .toArray();
+    if (!sets.length) continue;
+    const rank = new Map(mine.map((x, i) => [x.id, i]));
+    return sets.sort((a, b) => rank.get(a.workoutExerciseId)! - rank.get(b.workoutExerciseId)! || a.order - b.order);
+  }
+  return [];
 }
 
 // ---- workout lifecycle --------------------------------------------------------

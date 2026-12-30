@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { enableRestTimer } from "./helpers";
 
 const ROUTINE = {
   name: "Comeback Full Body",
@@ -31,11 +32,11 @@ async function openCoach(page: Page) {
   await expect(page.getByRole("button", { name: "Build my comeback routine for tomorrow" })).toBeEnabled();
 }
 
-test("Coach tab fits 5 tabs, chips visible, composer above the tab bar", async ({ page }) => {
+test("Coach tab fits 6 tabs, chips visible, composer above the tab bar", async ({ page }) => {
   await openCoach(page);
   const nav = page.getByRole("navigation", { name: "Main" });
   const links = nav.getByRole("link");
-  await expect(links).toHaveCount(5);
+  await expect(links).toHaveCount(6);
   const vw = page.viewportSize()!.width;
   for (const l of await links.all()) {
     const b = (await l.boundingBox())!;
@@ -129,7 +130,6 @@ test("chip -> routine card -> save to templates -> shows in Templates -> start w
   const squat = page.getByRole("region", { name: "Barbell Squat" });
   await expect(squat.getByLabel("Set 1 reps")).toHaveValue("8");
   await expect(squat.getByLabel("Set 1 seconds")).toHaveCount(0);
-  await expect(page.getByRole("group", { name: "Set 1 RIR" }).first()).toBeVisible();
 });
 
 test("start from the routine card; an in-progress workout is not destroyed", async ({ page }) => {
@@ -211,6 +211,7 @@ async function expectLastReplyVisible(page: Page) {
 }
 
 test("a long reply ends above the composer (with and without a running rest timer)", async ({ page }) => {
+  await enableRestTimer(page);
   await mockCoach(page, LONG_REPLY);
   await openCoach(page);
   await page.getByLabel("Message the coach").fill("tips?");

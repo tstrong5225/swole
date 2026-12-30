@@ -7,7 +7,9 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { LibraryError, setExerciseArchived } from "@/lib/exerciseOps";
 import { TYPE_LABELS } from "@/lib/exercises";
+import { loadTrainingData } from "@/lib/analytics";
 import { useSeeded } from "@/lib/useSeeded";
+import { ExerciseAnalytics } from "./ExerciseAnalytics";
 import { ExerciseFormSettings } from "./ExerciseFormSettings";
 import { ExerciseHistory } from "./ExerciseHistory";
 import { SeedError } from "./SeedError";
@@ -18,6 +20,7 @@ export function ExerciseDetail() {
   const seeded = useSeeded();
   const ready = seeded.status === "ready";
   const [error, setError] = useState<string | null>(null);
+  const training = useLiveQuery(() => (ready && id ? loadTrainingData() : null), [ready, id]);
   const data = useLiveQuery(async () => {
     if (!ready || !id) return null;
     const exercise = await db.exercise.get(id);
@@ -94,6 +97,7 @@ export function ExerciseDetail() {
         </details>
       )}
       <ExerciseFormSettings key={ex.id} exercise={ex} />
+      {training && <ExerciseAnalytics sessions={training.sessions} exerciseId={ex.id} unit={training.unit} />}
       <ExerciseHistory exerciseId={ex.id} type={ex.type} />
     </article>
   );

@@ -1,5 +1,7 @@
 import { db, LOCAL_USER_ID, type SwoleDB } from "./db";
 import { COACH_MAX_CONTEXT_CHARS } from "./coachProtocol";
+import { buildSessions, weekStart } from "./analytics";
+import { buildCoachAnalytics, type CoachAnalytics } from "./coachAnalytics";
 import { e1rm } from "./e1rm";
 import { convertWeight, roundTo } from "./units";
 import type { Exercise, WeightUnit, WorkoutSet } from "./types";
@@ -76,6 +78,8 @@ export interface CoachContext {
   /** Present only when whole sections were dropped to fit the request limit. */
   truncationNote?: string;
   availableExercises: { names: string[]; total: number; truncated: boolean; note: string };
+  /** Structured working-set analytics (volume, muscle sets, trends, stalls, warm-up comparison, drilldown). */
+  analytics: CoachAnalytics;
 }
 
 const alive = <T extends { deletedAt: number | null }>(r: T) => r.deletedAt === null;
@@ -86,14 +90,7 @@ const ymd = (ms: number) => {
 };
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/** Local-time Monday 00:00 of the week containing `ms`. */
-export function weekStart(ms: number): number {
-  const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  const back = (d.getDay() + 6) % 7;
-  d.setDate(d.getDate() - back);
-  return d.getTime();
-}
+export { weekStart };
 
 /**
  * Classify chronological per-session best values (e.g. best e1RM per workout).
@@ -143,6 +140,7 @@ export function fmtSet(s: SetView): string {
 export async function buildCoachContext(
   d: SwoleDB = db,
   now: number = Date.now(),
+  opts: { message?: string } = {},
 ): Promise<CoachContext> {
   const [settings, workouts, wes, sets, exercises, equipment, muscles, routines, res] = await Promise.all([
     d.settings.get(LOCAL_USER_ID),
@@ -453,13 +451,21 @@ export async function buildCoachContext(
     });
   const names = [...used, ...custom, ...seeded].map((e) => e.name);
 
+  const analytics = buildCoachAnalytics(
+    buildSessions({ workouts, workoutExercises: wes, sets, exercises }),
+    exById,
+    muscleName,
+    unit,
+    now,
+    opts.message,
+  );
   const lastAt = finished[0]?.startedAt ?? null;
   const exercisesLogged = sessions.size;
   const ctx: CoachContext = {
     generatedAt: new Date(now).toISOString(),
     today: `${WEEKDAYS[new Date(now).getDay()]} ${ymd(now)}`,
     unit,
-    unitNote: `All weights are in ${unit}; sets logged in the other unit were converted. Warm-up sets are excluded. e1RM = Epley estimate (reps 1-10 only). BW = bodyweight set with no added weight; "BW+25" = 25 added. "assist 30" = 30 of assistance (less is better). Durations are seconds. Trends compare one measurement only (e.g. e1RM, or top weight when e1RM isn't available) and need 3+ comparable sessions.`,
+    unitNote: `All weights are in ${unit}; sets logged in the other unit were converted. Warm-up sets are excluded from these working-set stats (see analytics for the warm-up comparison). e1RM = Epley estimate (reps 1-10 only). BW = bodyweight set with no added weight; "BW+25" = 25 added. "assist 30" = 30 of assistance (less is better). Durations are seconds. Trends compare one measurement only (e.g. e1RM, or top weight when e1RM isn't available) and need 3+ comparable sessions.`,
     counts: { workouts: finished.length, exercisesLogged, libraryExercises: library.length, templates: liveRoutines.length },
     workoutInProgress: liveWorkouts.some((w) => w.endedAt === null),
     daysSinceLastWorkout: lastAt === null ? null : Math.max(0, Math.floor((now - lastAt) / DAY)),
@@ -470,6 +476,7 @@ export async function buildCoachContext(
     trends: trends.slice(0, MAX_TRENDS),
     templates,
     ...(templatesNote ? { templatesNote } : {}),
+    analytics,
     availableExercises: {
       names: names.slice(0, MAX_NAMES),
       total: names.length,
@@ -497,6 +504,15 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
     // Labels/rows are user-controlled (custom muscles) and were previously never trimmed.
     muscleBalance: input.muscleBalance.slice(0, MAX_MUSCLE_ROWS).map((m) => ({ ...m, muscle: trunc(m.muscle, MAX_MUSCLE_LABEL) })),
     availableExercises: { ...input.availableExercises, names: [...input.availableExercises.names] },
+    analytics: input.analytics
+      ? {
+          ...input.analytics,
+          exercises: [...input.analytics.exercises],
+          stalledLifts: [...input.analytics.stalledLifts],
+          warmupComparison: { ...input.analytics.warmupComparison, byExercise: [...input.analytics.warmupComparison.byExercise] },
+          drilldown: input.analytics.drilldown?.map((d) => ({ ...d, sessions: [...d.sessions] })),
+        }
+      : input.analytics,
   };
   const size = () => bytes(ctx);
   const names = ctx.availableExercises;
@@ -505,6 +521,14 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
     names.truncated = true;
   };
   while (size() > max && names.names.length > 60) cut(Math.floor(names.names.length * 0.8));
+  // Analytics shed in order of least value: drill-down depth, per-exercise rows, then lists.
+  const an = ctx.analytics;
+  if (an) {
+    while (size() > max && an.drilldown?.some((d) => d.sessions.length > 2)) an.drilldown.forEach((d) => d.sessions.length > 2 && d.sessions.pop());
+    while (size() > max && an.exercises.length > 6) an.exercises.pop();
+    while (size() > max && an.warmupComparison.byExercise.length > 0) an.warmupComparison.byExercise.pop();
+    while (size() > max && an.stalledLifts.length > 3) an.stalledLifts.pop();
+  }
   while (size() > max && ctx.recentWorkouts.length > 5) ctx.recentWorkouts.pop();
   while (size() > max && ctx.personalRecords.length > 10) ctx.personalRecords.pop();
   while (size() > max && ctx.trends.length > 5) ctx.trends.pop();
@@ -523,6 +547,14 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
   while (size() > max && ctx.trends.length > 0) ctx.trends.pop();
   // Anything still over budget is some other oversized field: shed the remaining sections so the
   // result is always a small valid context rather than a request the server rejects.
+  if (an && size() > max && an.drilldown) delete an.drilldown;
+  if (an && size() > max) {
+    an.exercises = [];
+    an.stalledLifts = [];
+    an.volume = { ...an.volume, weekly: an.volume.weekly.slice(-4), monthly: [] };
+    an.muscleSets = { ...an.muscleSets, groups: [] };
+    ctx.truncationNote = "Some sections were left out to keep the request small.";
+  }
   if (size() > max && ctx.muscleBalance.length) {
     ctx.muscleBalance = [];
     ctx.truncationNote = "Some sections were left out to keep the request small.";

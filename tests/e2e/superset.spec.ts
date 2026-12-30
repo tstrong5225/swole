@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { enableRestTimer } from "./helpers";
 
 async function addExercise(page: Page, name: string) {
   await page.getByRole("button", { name: "Add exercise" }).click();
@@ -9,6 +10,7 @@ async function addExercise(page: Page, name: string) {
 }
 
 test("superset: group, round-robin focus, rest after round, ungroup", async ({ page }) => {
+  await enableRestTimer(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Start workout" }).click();
   const A = "Barbell Bench Press - Medium Grip";

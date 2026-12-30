@@ -149,7 +149,28 @@ export function softDelete<T extends SyncFields>(
   return table.update(id, { deletedAt: now, updatedAt: now } as never);
 }
 
-export const DEFAULT_SETTINGS = { weightUnit: "lbs", restTimerSeconds: 90, theme: "dark" } as const;
+export const DEFAULT_SETTINGS = {
+  weightUnit: "lbs",
+  restTimerSeconds: 90,
+  theme: "dark",
+  trackRir: false,
+  restTimerEnabled: false,
+} as const;
+
+/** The settings the UI reads, with every optional field resolved (older rows lack the new flags). */
+export type ResolvedSettings = Pick<Settings, "weightUnit" | "restTimerSeconds"> & {
+  trackRir: boolean;
+  restTimerEnabled: boolean;
+};
+
+export function resolveSettings(row: Partial<Settings> | null | undefined): ResolvedSettings {
+  return {
+    weightUnit: row?.weightUnit ?? DEFAULT_SETTINGS.weightUnit,
+    restTimerSeconds: row?.restTimerSeconds ?? DEFAULT_SETTINGS.restTimerSeconds,
+    trackRir: row?.trackRir === true,
+    restTimerEnabled: row?.restTimerEnabled === true,
+  };
+}
 
 /** Return the user's settings row, creating it with defaults if missing. Race-safe (id == userId). */
 export async function ensureSettings(database: SwoleDB = db, userId = LOCAL_USER_ID): Promise<Settings> {

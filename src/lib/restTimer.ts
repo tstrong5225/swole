@@ -3,6 +3,16 @@ import { db, type SwoleDB } from "./db";
 /** Pure rest-timer math on a single `endsAt` epoch-ms timestamp. */
 export const REST_STEP_SECONDS = 15;
 
+/**
+ * Seconds a completed set should start the rest timer with: 0 (no timer at all) unless the user
+ * turned rest timers on in Settings.
+ */
+export function restSecondsFor(s: { restTimerEnabled?: boolean; restTimerSeconds: number }): number {
+  if (s.restTimerEnabled !== true) return 0;
+  const n = Math.round(s.restTimerSeconds);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
 export const start = (now: number, seconds: number): number => now + Math.max(0, Math.round(seconds)) * 1000;
 export const remaining = (endsAt: number, now: number): number => Math.max(0, endsAt - now);
 export const isDone = (endsAt: number, now: number): boolean => endsAt <= now;

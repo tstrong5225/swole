@@ -39,7 +39,10 @@ export interface Exercise extends SyncFields {
   formVideoUrl: string | null;
   /** User-saved image URL shown as a thumbnail. */
   formImageUrl: string | null;
-  /** Show the RIR (reps in reserve) input on this exercise's sets. Off by default. */
+  /**
+   * Legacy per-exercise RIR flag. The global Settings -> Track RIR toggle now controls whether RIR
+   * UI is shown; this field is kept (and backed up) for backward compatibility only.
+   */
   trackRir: boolean;
 }
 
@@ -92,7 +95,7 @@ export interface WorkoutSet extends SyncFields {
   distance: number | null;
   distanceUnit: DistanceUnit | null;
   rpe: number | null;
-  /** Reps in reserve, integer 0-5 (5 means "5 or more"); null = not recorded. */
+  /** Reps in reserve, 0-10 in 0.5 steps (older data: integers 0-5); null = not recorded. */
   rir: number | null;
   completedAt: number | null;
   note: string;
@@ -149,6 +152,10 @@ export interface Settings extends SyncFields {
   weightUnit: WeightUnit;
   restTimerSeconds: number;
   theme: "dark";
+  /** Show the per-set RIR checkbox + input. Missing on older rows = false. */
+  trackRir?: boolean;
+  /** Start a rest countdown after completing a set. Missing on older rows = false. */
+  restTimerEnabled?: boolean;
 }
 
 /** Device-local key/value row; never synced. */

@@ -1,5 +1,6 @@
 import type { Table } from "dexie";
 import { db, LOCAL_USER_ID, type SwoleDB } from "./db";
+import { isValidRir } from "./workoutLogic";
 import { applySeedRows, fetchSeedData, isUserOwned, seedIfNeeded, SEED_VERSION, type SeedData } from "./seed";
 
 export const BACKUP_FORMAT = "swole-backup";
@@ -109,7 +110,7 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     distance: nnum,
     distanceUnit: nOneOf("mi", "km", "m"),
     rpe: nnum,
-    rir: (v) => v === null || (num(v) && Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 5),
+    rir: (v) => v === null || isValidRir(v),
     completedAt: nnum,
     note: str,
   },
@@ -134,7 +135,7 @@ const SPECS: Record<BackupTable, Record<string, Check>> = {
     rowCount: num,
     summary: str,
   },
-  settings: { ...SYNC, weightUnit: oneOf("lbs", "kg"), restTimerSeconds: num, theme: oneOf("dark") },
+  settings: { ...SYNC, weightUnit: oneOf("lbs", "kg"), restTimerSeconds: num, theme: oneOf("dark"), trackRir: bool, restTimerEnabled: bool },
 };
 
 /** Fields added after backup version 1 shipped: old backups lack them and get these defaults. */
@@ -144,6 +145,8 @@ const DEFAULTS: Partial<Record<BackupTable, Record<string, unknown>>> = {
   // Added with Dexie v6; older backups simply lack them.
   workoutExercise: { targetSets: null, targetReps: null, targetRir: null },
   routine: { sourceKey: null },
+  // Optional settings flags: older backups lack them and default to off.
+  settings: { trackRir: false, restTimerEnabled: false },
   routineExercise: { targetReps: null, targetRir: null },
 };
 

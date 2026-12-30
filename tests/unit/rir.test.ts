@@ -49,15 +49,18 @@ describe("RIR", () => {
       await W.updateSet(s.id, { rir: n }, db);
       expect((await db.workoutSet.get(s.id))?.rir).toBe(n);
     }
-    expect((await W.updateSet(s.id, { rir: 6 }, db)).ok).toBe(false);
-    expect((await W.updateSet(s.id, { rir: 1.5 }, db)).ok).toBe(false);
+    // 0-10 in 0.5 steps is valid; everything else is rejected.
+    for (const n of [6, 7.5, 10]) expect((await W.updateSet(s.id, { rir: n }, db)).ok).toBe(true);
+    expect((await W.updateSet(s.id, { rir: 10.5 }, db)).ok).toBe(false);
+    expect((await W.updateSet(s.id, { rir: 11 }, db)).ok).toBe(false);
+    expect((await W.updateSet(s.id, { rir: 1.3 }, db)).ok).toBe(false);
     expect((await W.updateSet(s.id, { rir: -1 }, db)).ok).toBe(false);
-    expect((await db.workoutSet.get(s.id))?.rir).toBe(5);
+    expect((await db.workoutSet.get(s.id))?.rir).toBe(10);
     await W.updateSet(s.id, { rir: null }, db);
     expect((await db.workoutSet.get(s.id))?.rir).toBeNull();
   });
   it("formatRir", () => {
-    expect([null, 0, 2, 5].map(formatRir)).toEqual(["", "RIR 0", "RIR 2", "RIR 5+"]);
+    expect([null, 0, 2, 5].map(formatRir)).toEqual(["", "RIR 0", "RIR 2", "RIR 5"]);
   });
   it("CSV has an RIR column", async () => {
     await logged(2);
@@ -81,7 +84,7 @@ describe("RIR", () => {
     const db3 = new SwoleDB(`r3-${Math.random()}`);
     await restoreBackup(b, { mode: "replace", database: db3, loadSeed });
     expect((await db3.workoutSet.get(id))?.rir).toBeNull();
-    (b.tables.workoutSet[0] as Record<string, unknown>).rir = 9;
+    (b.tables.workoutSet[0] as Record<string, unknown>).rir = 11;
     expect(validateBackup(b, db.verno).ok).toBe(false);
   });
   it("v5 migration defaults existing rows", async () => {

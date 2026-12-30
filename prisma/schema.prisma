@@ -254,6 +254,9 @@ model Settings {
   weightUnit       WeightUnit @map("weight_unit")
   restTimerSeconds Int     @default(90) @map("rest_timer_seconds")
   theme            Theme   @default(dark)
+  // Additive, defaults off: per-set RIR input and the post-set rest countdown.
+  trackRir         Boolean @default(false) @map("track_rir")
+  restTimerEnabled Boolean @default(false) @map("rest_timer_enabled")
 
   @@index([userId, updatedAt])
   @@map("settings")

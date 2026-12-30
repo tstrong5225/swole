@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "@/lib/db";
 import { flushSaves, installAutosaveFlush, scheduleSave } from "@/lib/autosave";
-import { clearRestEndsAt } from "@/lib/restTimer";
+import { clearRestEndsAt, restSecondsFor } from "@/lib/restTimer";
 import type { Exercise, Workout, WorkoutExercise, WorkoutSet } from "@/lib/types";
 import { keepWakeLock } from "@/lib/wakeLock";
 import { focusSet } from "@/lib/focusSet";
@@ -142,7 +142,7 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
   }
 
   return (
-    <div className={selecting ? "pb-40" : "pb-24"}>
+    <div className={selecting ? "pb-40" : "pb-28"}>
       <div className="flex items-center gap-2">
         <input
           aria-label="Workout name"
@@ -185,7 +185,8 @@ export function WorkoutScreen({ data }: { data: ActiveData }) {
           we={c.we}
           exercise={c.exercise}
           sets={c.sets}
-          restSeconds={settings.restTimerSeconds}
+          restSeconds={restSecondsFor(settings)}
+          trackRir={settings.trackRir}
           isFirst={i === 0}
           isLast={i === cards.length - 1}
           ss={info.get(c.we.id)}

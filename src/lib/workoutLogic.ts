@@ -106,9 +106,45 @@ export function missingForComplete(type: ExerciseType, s: SetData): string[] {
   );
 }
 
-/** "RIR 2", "RIR 5+"; "" when not recorded. */
+export const RIR_MAX = 10;
+
+/** A storable RIR: a finite number 0-10 in whole or half steps. */
+export function isValidRir(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= RIR_MAX && Number.isInteger(v * 2);
+}
+
+/**
+ * Parse RIR text. "" -> null (not logged); a valid 0-10 value in 0.5 steps -> that number;
+ * anything else (letters, 11, 2.3, negatives) -> undefined. Accepts "," as the decimal mark.
+ */
+export function parseRir(text: string): number | null | undefined {
+  const t = text.trim().replace(",", ".");
+  if (t === "") return null;
+  if (!/^\d{1,2}(\.\d?)?$/.test(t)) return undefined;
+  const n = Number(t);
+  return isValidRir(n) ? n : undefined;
+}
+
+/** "RIR 2", "RIR 1.5"; "" when not recorded. */
 export const formatRir = (rir: number | null | undefined): string =>
-  rir === null || rir === undefined ? "" : `RIR ${rir >= 5 ? "5+" : rir}`;
+  rir === null || rir === undefined ? "" : `RIR ${rir}`;
+
+/**
+ * Match every current set row to the same-numbered set of the previous session.
+ * Warm-up rows match previous warm-up #N; every other row matches previous working (non-warm-up)
+ * set #N, counted separately, so warm-ups never shift working-set numbering. Rows beyond what the
+ * previous session had get null. `previous` must be in session order (completed sets only).
+ */
+export function matchPreviousSets<C extends Pick<WorkoutSet, "setType">, P extends Pick<WorkoutSet, "setType">>(
+  current: C[],
+  previous: P[],
+): (P | null)[] {
+  const prevWarm = previous.filter((s) => s.setType === "warmup");
+  const prevWork = previous.filter((s) => s.setType !== "warmup");
+  let w = 0;
+  let k = 0;
+  return current.map((s) => (s.setType === "warmup" ? (prevWarm[w++] ?? null) : (prevWork[k++] ?? null)));
+}
 
 /** True if any input field holds a value (0 counts as data). */
 export const hasData = (s: SetData): boolean =>

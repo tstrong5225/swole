@@ -9,6 +9,7 @@ import {
   formatNum,
   formatPrevious,
   parseNum,
+  parseRir,
   setGridTemplate,
   SET_TYPE_LABEL,
   SET_TYPE_LETTER,
@@ -33,11 +34,13 @@ export function SetRow({
   set: WorkoutSet;
   label: string;
   type: ExerciseType;
+  /** Same-numbered set from the last session (matched by working/warm-up index), or null. */
   previous: WorkoutSet | null;
+  /** Rest duration to start after completing; 0 when rest timers are off in Settings. */
   restSeconds: number;
   /** Called after a set is completed; tells whether the rest timer should start (supersets defer it). */
   onCompleted?: (setId: string) => { startRest: boolean };
-  /** Show the RIR chips for this set. */
+  /** Global Settings -> Track RIR. When false no RIR UI is rendered at all. */
   trackRir?: boolean;
 }) {
   const fields = fieldsFor(type);
@@ -50,7 +53,34 @@ export function SetRow({
   const [error, setError] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const done = set.completedAt !== null;
-  const prevText = formatPrevious(previous, type, set.weightUnit);
+  const prevText = previous ? formatPrevious(previous, type, set.weightUnit) : "—";
+  const isWarmup = set.setType === "warmup";
+  // RIR checkbox: existing stored values load as checked with their number filled in.
+  const [rirOn, setRirOn] = useState(set.rir !== null);
+  const [rirText, setRirText] = useState(set.rir === null ? "" : String(set.rir));
+  const [rirBad, setRirBad] = useState(false);
+  const rirKey = `set:${set.id}:rir`;
+
+  function toggleRir(on: boolean) {
+    setRirOn(on);
+    setRirBad(false);
+    if (!on) {
+      cancelSave(rirKey);
+      setRirText("");
+      void updateSet(set.id, { rir: null });
+    }
+  }
+  function editRir(v: string) {
+    setRirText(v);
+    const n = parseRir(v);
+    if (n === undefined) {
+      cancelSave(rirKey);
+      setRirBad(true);
+      return;
+    }
+    setRirBad(false);
+    scheduleSave(rirKey, () => updateSet(set.id, { rir: n }));
+  }
 
   const busy = useRef(false);
   const [justDone, setJustDone] = useState(false);
@@ -220,25 +250,51 @@ export function SetRow({
           ×
         </button>
       </div>
-      {trackRir && (
-        <div role="group" aria-label={`Set ${label} RIR`} className="flex items-center gap-1 pb-1 pl-1">
-          <span className="w-9 shrink-0 text-xs uppercase text-muted">RIR</span>
-          {[0, 1, 2, 3, 4, 5].map((n) => (
-            <button
-              key={n}
-              type="button"
-              aria-label={`Set ${label} RIR ${n === 5 ? "5 or more" : n}`}
-              aria-pressed={set.rir === n}
-              onClick={() => void updateSet(set.id, { rir: set.rir === n ? null : n })}
-              className={`h-11 min-w-0 flex-1 rounded-lg border text-base font-semibold ${
-                set.rir === n ? "border-accent bg-accent text-accent-fg" : "border-border bg-surface-2"
-              }`}
-            >
-              {n === 5 ? "5+" : n}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="flex items-center gap-2 pb-1 pl-1" data-testid="set-extras">
+        <button
+          type="button"
+          aria-label={`Set ${label} warm-up`}
+          aria-pressed={isWarmup}
+          title="Mark as warm-up set"
+          onClick={() => void updateSet(set.id, { setType: isWarmup ? "normal" : "warmup" })}
+          className={`h-9 min-w-9 rounded-lg border px-2 text-sm font-bold ${
+            isWarmup ? "border-accent text-accent" : "border-border bg-surface-2 text-muted"
+          }`}
+        >
+          W
+        </button>
+        {trackRir && (
+          <>
+            <label className="flex h-9 items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 text-sm text-muted">
+              <input
+                type="checkbox"
+                aria-label={`Set ${label} RIR`}
+                checked={rirOn}
+                onChange={(e) => toggleRir(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              RIR
+            </label>
+            {rirOn && (
+              <input
+                aria-label={`Set ${label} RIR value`}
+                aria-invalid={rirBad ? true : undefined}
+                data-field="rir"
+                inputMode="decimal"
+                placeholder="0–10"
+                value={rirText}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => editRir(e.target.value)}
+                onBlur={() => void flushSaves()}
+                className={`h-9 w-16 rounded-lg border bg-surface-2 px-1 text-center text-base tabular-nums text-fg ${
+                  rirBad ? "border-red-400" : "border-border"
+                }`}
+              />
+            )}
+            {rirBad && <span role="alert" className="text-xs text-red-400">0–10, in .5 steps</span>}
+          </>
+        )}
+      </div>
       {error && (
         <p role="alert" className="pb-1 pl-12 text-sm text-red-400">
           {error}

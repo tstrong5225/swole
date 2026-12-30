@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { enableRestTimer } from "./helpers";
 
 const EX = "Barbell Bench Press - Medium Grip";
 
@@ -15,6 +16,7 @@ test("log a workout, history, discard", async ({ page }) => {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(String(e)));
 
+  await enableRestTimer(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Start workout" }).click();
   await expect(page.getByLabel("Workout name")).toBeVisible();
@@ -140,12 +142,12 @@ test("log a workout, history, discard", async ({ page }) => {
 });
 
 test("settings: rest timer and unit", async ({ page }) => {
-  await page.goto("/settings");
-  await page.getByLabel("Rest timer default (seconds)").fill("45");
+  await enableRestTimer(page);
+  await page.getByLabel("Custom rest (seconds)").fill("45");
   await page.getByRole("radio", { name: "kg" }).click();
   await expect(page.getByRole("radio", { name: "kg" })).toHaveAttribute("aria-checked", "true");
   await page.waitForTimeout(300);
   await page.reload();
-  await expect(page.getByLabel("Rest timer default (seconds)")).toHaveValue("45");
+  await expect(page.getByLabel("Custom rest (seconds)")).toHaveValue("45");
   await expect(page.getByRole("radio", { name: "kg" })).toHaveAttribute("aria-checked", "true");
 });

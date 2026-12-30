@@ -5,13 +5,12 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import type { Exercise, WorkoutExercise, WorkoutSet } from "@/lib/types";
 import { formatTarget } from "@/lib/templates";
-import { fieldHeader, fieldsFor, setGridTemplate, setLabels, type SupersetInfo } from "@/lib/workoutLogic";
+import { fieldHeader, fieldsFor, matchPreviousSets, setGridTemplate, setLabels, type SupersetInfo } from "@/lib/workoutLogic";
 import { haptic, HAPTIC_EXERCISE_DONE, HAPTIC_SET_DONE } from "@/lib/haptics";
-import { setExerciseTrackRir } from "@/lib/exerciseOps";
 import {
   addSet,
   moveExercise,
-  previousSetFor,
+  previousSessionSets,
   removeExerciseFromWorkout,
   ungroupSuperset,
 } from "@/lib/workouts";
@@ -29,6 +28,7 @@ export function ExerciseCard({
   exercise,
   sets,
   restSeconds,
+  trackRir,
   isFirst,
   isLast,
   ss,
@@ -41,7 +41,10 @@ export function ExerciseCard({
   we: WorkoutExercise;
   exercise: Exercise | null;
   sets: WorkoutSet[];
+  /** Rest duration after a completed set; 0 when rest timers are off. */
   restSeconds: number;
+  /** Global Settings -> Track RIR. */
+  trackRir: boolean;
   isFirst: boolean;
   isLast: boolean;
   /** Superset position when this exercise is in a superset. */
@@ -54,7 +57,8 @@ export function ExerciseCard({
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const previous = useLiveQuery(() => previousSetFor(we.exerciseId, we.workoutId), [we.exerciseId, we.workoutId]);
+  const previousSets = useLiveQuery(() => previousSessionSets(we.exerciseId, we.workoutId), [we.exerciseId, we.workoutId]);
+  const matched = matchPreviousSets(sets, previousSets ?? []);
   const labels = setLabels(sets);
   const type = exercise?.type ?? "weight_reps";
   const name = exercise?.name ?? "Unknown exercise";
@@ -166,7 +170,7 @@ export function ExerciseCard({
         style={{ gridTemplateColumns: setGridTemplate(fields.length) }}
       >
         <span className={headCls}>Set</span>
-        <span className={headCls}>Previous</span>
+        <span className={headCls}>Prev</span>
         {fields.map((f) => (
           <span key={f} data-col={f} className={headCls}>
             {fieldHeader(f, type, sets.map((s) => s.weightUnit))}
@@ -182,10 +186,10 @@ export function ExerciseCard({
             set={s}
             label={labels[i]}
             type={type}
-            previous={previous ?? null}
+            previous={matched[i] ?? null}
             restSeconds={restSeconds}
             onCompleted={completed}
-            trackRir={exercise?.trackRir ?? false}
+            trackRir={trackRir}
           />
         ))}
       </ul>
@@ -206,14 +210,6 @@ export function ExerciseCard({
             ...(ss
               ? [{ label: `Ungroup superset ${ss.letter}`, onClick: () => void ungroupSuperset(we.id) }]
               : [{ label: "Make superset...", onClick: onStartSelect }]),
-            ...(exercise
-              ? [
-                  {
-                    label: `Track RIR: ${exercise.trackRir ? "on (tap to turn off)" : "off (tap to turn on)"}`,
-                    onClick: () => void setExerciseTrackRir(exercise.id, !exercise.trackRir),
-                  },
-                ]
-              : []),
             { label: "Remove exercise", tone: "danger" as const, onClick: () => setConfirm(true) },
           ]}
         />
