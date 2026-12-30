@@ -162,6 +162,9 @@ export interface SessionStats {
   rirSets: number;
 }
 
+/** True if any session has at least one working (non-warm-up) set. */
+export const hasWorkingSets = (sessions: ExSession[]): boolean => sessions.some((s) => s.sets.some(isWorking));
+
 export function sessionStats(s: ExSession): SessionStats {
   const working = s.sets.filter(isWorking);
   const warm = s.sets.filter(isWarmup);
@@ -265,10 +268,15 @@ function group(stats: SessionStats[]): ImpactGroup {
 
 /**
  * Compare sessions preceded by warm-up sets with sessions without them, using WORKING-set
- * numbers only (top e1RM, volume, top weight). Sessions with no working sets are ignored.
+ * numbers only (top e1RM, volume, top weight). Sessions without working sets, or without a finite
+ * working e1RM and positive volume, are ignored.
  */
 export function warmupImpact(stats: SessionStats[], minSamples: number = MIN_IMPACT_SAMPLES): WarmupImpact {
-  const usable = stats.filter((s) => s.workingSets > 0);
+  // Only sessions with finite working e1RM and volume are comparable samples
+  // (bodyweight / zero-weight sessions would otherwise count with null averages).
+  const usable = stats.filter(
+    (s) => s.workingSets > 0 && s.topE1rmKg !== null && Number.isFinite(s.topE1rmKg) && s.volumeKg > 0 && Number.isFinite(s.volumeKg),
+  );
   const withWarmup = group(usable.filter((s) => s.hasWarmup));
   const withoutWarmup = group(usable.filter((s) => !s.hasWarmup));
   const sufficient = withWarmup.n >= minSamples && withoutWarmup.n >= minSamples;

@@ -209,7 +209,8 @@ export async function finishWorkout(
         s.completedAt === null &&
         !hasData(s) &&
         !s.note.trim() &&
-        s.rpe === null,
+        s.rpe === null &&
+        s.rir === null,
     );
     for (const s of junk) await d.workoutSet.update(s.id, stamp(now));
     const gone = new Set(junk.map((s) => s.id));
@@ -530,6 +531,23 @@ export async function updateSet(
       if (k in changes && changes[k] !== undefined)
         Object.assign(allowed, { [k]: changes[k] });
     await d.workoutSet.update(id, { ...allowed, updatedAt: now });
+    return { ok: true };
+  });
+}
+
+/**
+ * Toggle the warm-up flag. Turning W on remembers the prior type (normal/drop/failure);
+ * turning it off restores it (older rows without a memory fall back to "normal").
+ */
+export async function toggleWarmup(id: string, d: SwoleDB = db, now = Date.now()): Promise<Result> {
+  return d.transaction("rw", d.workoutSet, async (): Promise<Result> => {
+    const s = await d.workoutSet.get(id);
+    if (!s || !alive(s)) return fail("not_found");
+    const changes =
+      s.setType === "warmup"
+        ? { setType: s.preWarmupType ?? ("normal" as const), preWarmupType: undefined }
+        : { setType: "warmup" as const, preWarmupType: s.setType };
+    await d.workoutSet.update(id, { ...changes, updatedAt: now });
     return { ok: true };
   });
 }

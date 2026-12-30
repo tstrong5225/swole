@@ -14,7 +14,7 @@ import {
   SET_TYPE_LABEL,
   SET_TYPE_LETTER,
 } from "@/lib/workoutLogic";
-import { completeSet, removeSet, uncompleteSet, updateSet } from "@/lib/workouts";
+import { completeSet, removeSet, toggleWarmup, uncompleteSet, updateSet } from "@/lib/workouts";
 import { ActionSheet } from "./Dialog";
 
 type Field = "weight" | "reps" | "seconds" | "distance";
@@ -60,6 +60,14 @@ export function SetRow({
   const [rirText, setRirText] = useState(set.rir === null ? "" : String(set.rir));
   const [rirBad, setRirBad] = useState(false);
   const rirKey = `set:${set.id}:rir`;
+  const rirFocused = useRef(false);
+  // Follow external changes (e.g. Dexie updates) unless the user is typing in the field.
+  useEffect(() => {
+    if (rirFocused.current) return;
+    setRirOn(set.rir !== null);
+    setRirText(set.rir === null ? "" : String(set.rir));
+    setRirBad(false);
+  }, [set.rir]);
 
   function toggleRir(on: boolean) {
     setRirOn(on);
@@ -256,7 +264,7 @@ export function SetRow({
           aria-label={`Set ${label} warm-up`}
           aria-pressed={isWarmup}
           title="Mark as warm-up set"
-          onClick={() => void updateSet(set.id, { setType: isWarmup ? "normal" : "warmup" })}
+          onClick={() => void toggleWarmup(set.id)}
           className={`h-9 min-w-9 rounded-lg border px-2 text-sm font-bold ${
             isWarmup ? "border-accent text-accent" : "border-border bg-surface-2 text-muted"
           }`}
@@ -283,9 +291,15 @@ export function SetRow({
                 inputMode="decimal"
                 placeholder="0–10"
                 value={rirText}
-                onFocus={(e) => e.currentTarget.select()}
+                onFocus={(e) => {
+                  rirFocused.current = true;
+                  e.currentTarget.select();
+                }}
                 onChange={(e) => editRir(e.target.value)}
-                onBlur={() => void flushSaves()}
+                onBlur={() => {
+                  rirFocused.current = false;
+                  void flushSaves();
+                }}
                 className={`h-9 w-16 rounded-lg border bg-surface-2 px-1 text-center text-base tabular-nums text-fg ${
                   rirBad ? "border-red-400" : "border-border"
                 }`}

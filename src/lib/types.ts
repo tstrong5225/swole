@@ -88,6 +88,8 @@ export interface WorkoutSet extends SyncFields {
   workoutExerciseId: string;
   order: number;
   setType: SetType;
+  /** Non-warm-up type to restore when W is un-toggled (optional; absent = "normal"). Not indexed, so no migration. */
+  preWarmupType?: Exclude<SetType, "warmup">;
   weight: number | null;
   weightUnit: WeightUnit;
   reps: number | null;

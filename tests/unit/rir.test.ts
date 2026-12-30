@@ -99,3 +99,37 @@ describe("RIR", () => {
     expect((await up.workoutSet.get("s"))?.rir).toBeNull();
   });
 });
+
+describe("review fixes", () => {
+  it("toggleWarmup restores Drop/Failure and falls back to normal", async () => {
+    const w = await W.startWorkout(db, 1000);
+    const r = await W.addExerciseToWorkout(w.id, "seed:bench", db, 1000);
+    if (!r.ok) throw new Error("x");
+    const [s] = await db.workoutSet.where("workoutExerciseId").equals(r.workoutExercise.id).toArray();
+    for (const t of ["drop", "failure", "normal"] as const) {
+      await W.updateSet(s.id, { setType: t }, db);
+      await W.toggleWarmup(s.id, db);
+      expect((await db.workoutSet.get(s.id))?.setType).toBe("warmup");
+      await W.toggleWarmup(s.id, db);
+      expect((await db.workoutSet.get(s.id))?.setType).toBe(t);
+    }
+    await db.workoutSet.update(s.id, { setType: "warmup", preWarmupType: undefined });
+    await W.toggleWarmup(s.id, db);
+    expect((await db.workoutSet.get(s.id))?.setType).toBe("normal");
+  });
+
+  it("finish keeps an otherwise empty set that has rir 0", async () => {
+    const w = await W.startWorkout(db, 1000);
+    const r = await W.addExerciseToWorkout(w.id, "seed:bench", db, 1000);
+    if (!r.ok) throw new Error("x");
+    const [a] = await db.workoutSet.where("workoutExerciseId").equals(r.workoutExercise.id).toArray();
+    await W.updateSet(a.id, { weight: 100, reps: 5 }, db);
+    await W.completeSet(a.id, db, 1500);
+    const b = await W.addSet(r.workoutExercise.id, db, 1600);
+    if (!b.ok) throw new Error("x");
+    const id = b.set.id;
+    await W.updateSet(id, { rir: 0 }, db);
+    await W.finishWorkout(w.id, db, 2000);
+    expect((await db.workoutSet.get(id))?.deletedAt).toBeNull();
+  });
+});

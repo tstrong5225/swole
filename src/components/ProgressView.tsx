@@ -6,6 +6,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import {
   exerciseStats,
   fromKg,
+  hasWorkingSets,
   loadTrainingData,
   muscleSetsByWeek,
   recentPrs,
@@ -34,7 +35,8 @@ export function ProgressView() {
   if (seeded.status === "error") return <SeedError retry={seeded.retry} />;
   if (!data) return <p role="status" className="text-muted">Loading...</p>;
   const { sessions, exercises, muscles, unit } = data;
-  if (sessions.length === 0)
+  // Warm-up-only history has nothing to chart; show the same empty state.
+  if (!hasWorkingSets(sessions))
     return <p className="rounded-2xl border border-border bg-surface p-4 text-muted">Finish a workout to see your progress here.</p>;
 
   const count = gran === "week" ? 12 : 12;

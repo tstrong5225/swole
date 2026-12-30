@@ -12,6 +12,7 @@ import {
   stalledLifts,
   volumeBuckets,
   volumeDeltaPct,
+  hasWorkingSets,
   warmupImpact,
 } from "@/lib/analytics";
 import { e1rm } from "@/lib/e1rm";
@@ -145,5 +146,26 @@ describe("stalls and muscle sets", () => {
     });
     expect(s).toHaveLength(1);
     expect(s[0].sets).toHaveLength(2);
+  });
+});
+
+describe("review fixes: bodyweight impact and warm-up-only history", () => {
+  it("sessions without a finite working e1RM/volume are not impact samples", async () => {
+    const db = await freshDb();
+    // Zero-weight sessions: working sets exist but e1RM is null and volume is 0.
+    await addWorkout(db, t(4), [[BENCH, [[0, 5], [0, 5]]]]);
+    await addWorkout(db, t(3), [[BENCH, [[0, 5, null, "lbs", W], [0, 5]]]]);
+    const { sessions } = await loadTrainingData(db);
+    const imp = warmupImpact(exerciseStats(sessions, await exId(db, BENCH)), 1);
+    expect(imp.withWarmup.n).toBe(0);
+    expect(imp.withoutWarmup.n).toBe(0);
+    expect(imp.sufficient).toBe(false);
+  });
+  it("hasWorkingSets is false for warm-up-only history", async () => {
+    const db = await freshDb();
+    await addWorkout(db, t(2), [[BENCH, [[50, 5, null, "kg", W]]]]);
+    expect(hasWorkingSets((await loadTrainingData(db)).sessions)).toBe(false);
+    await addWorkout(db, t(1), [[BENCH, [[60, 5]]]]);
+    expect(hasWorkingSets((await loadTrainingData(db)).sessions)).toBe(true);
   });
 });

@@ -71,9 +71,10 @@ function Axes({ max, min = 0, unit }: { max: number; min?: number; unit?: string
 }
 
 /** Line/area chart over time with PR dots and a tap/hover tooltip. Single series, accent colored. */
-export function LineChart({ title, unit, points, empty = "Not enough data yet." }: { title: string; unit: string; points: ChartPoint[]; empty?: string }) {
+export function LineChart({ title, unit, points: raw, empty = "Not enough data yet." }: { title: string; unit: string; points: ChartPoint[]; empty?: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const gid = useId();
+  const points = raw.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y));
   if (points.length === 0) return <p className="mt-3 text-sm text-muted">{title}: {empty}</p>;
   const xs = points.map((p) => p.x);
   const x0 = Math.min(...xs);
