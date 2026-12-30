@@ -160,6 +160,8 @@ export function ExerciseAnalytics({
           <h3 className="text-sm font-semibold">Relative strength</h3>
           {bwEntries.length === 0 ? (
             <p className="mt-1 text-sm text-muted">Log your bodyweight on the Progress tab to see e1RM ÷ bodyweight.</p>
+          ) : bestE1 && bestBw === null ? (
+            <p className="mt-1 text-sm text-muted">No bodyweight logged on or before your best set in this window. Log one dated on or before that session.</p>
           ) : rel === null ? (
             <p className="mt-1 text-sm text-muted">Needs a weighted set of 1–10 reps in this window.</p>
           ) : (

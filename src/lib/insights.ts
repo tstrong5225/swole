@@ -5,23 +5,30 @@ import {
   isWorking,
   pctDelta,
   sessionStats,
+  stalledLifts,
+  type StalledLift,
   setVolumeKg,
   warmupImpact,
   weekStart,
   type ExSession,
   type SessionStats,
 } from "./analytics";
-import { inPrior, inWindow, startOfDay, toYmd, type ResolvedWindow } from "./dataWindow";
+import { filterWindow, inPrior, inWindow, startOfDay, toYmd, type ResolvedWindow } from "./dataWindow";
 import { exerciseRegions, type RegionId } from "./muscleMap";
 import { convertWeight, roundTo } from "./units";
 import type { Exercise, WeightUnit } from "./types";
 
 /** Pure Progress/Coach insights over a Data Window. Working sets only; warm-ups never count. */
 
+/** Stalled lifts judged strictly on sessions inside the Data Window (pre-window history never triggers a stall). */
+export function windowStalledLifts(sessions: ExSession[], win: ResolvedWindow): StalledLift[] {
+  return stalledLifts(filterWindow(sessions, win), win.effEndMs, Math.max(7, win.spanDays));
+}
+
 // ---- balance ratios ----------------------------------------------------------------------------
 const PUSH: RegionId[] = ["chest", "shoulders", "triceps"];
 const PULL: RegionId[] = ["lats", "traps", "biceps"];
-const LOWER: RegionId[] = ["quads", "hamstrings", "glutes", "calves", "hips"];
+const LOWER: RegionId[] = ["quads", "hamstrings", "glutes", "calves", "hips", "lowerBack"];
 const UPPER: RegionId[] = [...PUSH, ...PULL, "forearms"];
 
 export type BalanceStatus = "none" | "balanced" | "a-slight" | "a-heavy" | "b-slight" | "b-heavy" | "only-a" | "only-b";

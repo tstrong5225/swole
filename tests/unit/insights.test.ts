@@ -12,6 +12,7 @@ import {
   progressionBadges,
   repRangeCurve,
   sessionsWithoutProgress,
+  windowStalledLifts,
   windowImprovementPct,
 } from "@/lib/insights";
 import { computeHeatMap, heatLevel, REGION_IDS, regionOfMuscle } from "@/lib/muscleMap";
@@ -352,5 +353,25 @@ describe("warm-up ROI ranking & sample-size guards", () => {
     const data = await load(db);
     const roi = computeWarmupRoi(data.sessions, data.exercises, win({ preset: "90d" }, data));
     expect(roi.rows[0].verdict).toBe("neutral");
+  });
+});
+
+describe("review fixes", () => {
+  it("counts Barbell Deadlift (Lower Back) toward Lower body sets and volume", async () => {
+    const db = await freshDb();
+    await addWorkout(db, t(2), [["Barbell Deadlift", [[200, 5], [200, 5]]]]);
+    const d = await load(db);
+    const muscles = new Map((await db.muscle.toArray()).map((m) => [m.id, m.name]));
+    const b = computeBalance(d.sessions, d.exercises, muscles, win({ preset: "30d" }, d));
+    expect(b.upperLower.bSets).toBeGreaterThan(0);
+    expect(b.upperLower.bVolumeKg).toBeGreaterThan(0);
+  });
+
+  it("stalled lifts only consider sessions inside the window", async () => {
+    const db = await freshDb();
+    for (const n of [40, 30, 20, 3]) await addWorkout(db, t(n), [[BENCH, [[100, 5]]]]);
+    const d = await load(db);
+    expect(windowStalledLifts(d.sessions, win({ preset: "7d" }, d))).toEqual([]);
+    expect(windowStalledLifts(d.sessions, win({ preset: "90d" }, d)).length).toBe(1);
   });
 });

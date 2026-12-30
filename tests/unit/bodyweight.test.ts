@@ -89,7 +89,7 @@ describe("bodyweight persistence (bodyMetric table)", () => {
     // bodyweight in force on a date: latest at-or-before, else the first entry
     expect(bodyweightKgAt(all, NOW - 20 * DAY)).toBeCloseTo(190 * LB, 6);
     expect(bodyweightKgAt(all, NOW)).toBe(84);
-    expect(bodyweightKgAt(all, NOW - 100 * DAY)).toBeCloseTo(190 * LB, 6);
+    expect(bodyweightKgAt(all, NOW - 100 * DAY)).toBeNull(); // never use a future bodyweight for an older lift
     expect(bodyweightKgAt([], NOW)).toBeNull();
   });
 });
@@ -149,13 +149,25 @@ describe("backup & restore of bodyweight (backwards compatible)", () => {
     expect(await db.bodyMetric.count()).toBe(1);
   });
 
-  it("an older backup with an empty bodyMetric table clears it on replace (that is the file's content)", async () => {
+  it("an older backup with an empty bodyMetric array preserves device bodyweight on replace; merge stays additive", async () => {
     await logBodyweight(80, "kg", NOW, db);
     const b = JSON.parse(JSON.stringify(await exportBackup(db, NOW))) as Backup;
     b.tables.bodyMetric = [];
     b.counts.bodyMetric = 0;
     expect((await restoreBackup(b, { mode: "replace", database: db, loadSeed: async () => SEED })).ok).toBe(true);
-    expect(await db.bodyMetric.count()).toBe(0);
+    expect(await db.bodyMetric.count()).toBe(1);
+    expect((await restoreBackup(b, { mode: "merge", database: db })).ok).toBe(true);
+    expect(await db.bodyMetric.count()).toBe(1);
+  });
+
+  it("a backup that contains bodyMetric rows still replaces device bodyweight", async () => {
+    const mine = (await logBodyweight(80, "kg", NOW, db))!;
+    const b = JSON.parse(JSON.stringify(await exportBackup(db, NOW))) as Backup;
+    await db.bodyMetric.clear();
+    const other = (await logBodyweight(90, "kg", NOW - DAY, db))!;
+    expect((await restoreBackup(b, { mode: "replace", database: db, loadSeed: async () => SEED })).ok).toBe(true);
+    expect(await db.bodyMetric.get(other.id)).toBeUndefined();
+    expect(await db.bodyMetric.get(mine.id)).toBeDefined();
   });
 
   it("still rejects other missing tables and corrupt bodyMetric rows", async () => {

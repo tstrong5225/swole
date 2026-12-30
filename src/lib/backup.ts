@@ -332,8 +332,9 @@ export async function restoreBackup(
         await database.coachThread.clear();
         await database.coachMessage.clear();
         for (const t of BACKUP_TABLES) {
-          if (!present(t)) {
-            applied[t] = 0; // optional table absent from an older backup: keep what is on this device
+          // Optional table absent from an older backup (or exported empty before bodyweight logging existed): keep what is on this device
+          if (!present(t) || (t === "bodyMetric" && rows[t].length === 0)) {
+            applied[t] = 0;
             continue;
           }
           await database.table(t).clear();

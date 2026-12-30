@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { buildCoachContext } from "@/lib/coachContext";
+import { db } from "@/lib/db";
 import { type DataWindow } from "@/lib/dataWindow";
 import { useDataWindow } from "@/lib/useDataWindow";
 import {
@@ -107,6 +108,14 @@ export function CoachChat() {
   const messages = useLiveQuery(() => (threadId ? listMessages(threadId) : []), [threadId]);
   const threads = useLiveQuery(() => listThreads(), []);
   const summary = useLiveQuery(() => (seeded.status === "ready" ? buildCoachContext(undefined, undefined, { window: JSON.parse(dwKey) as DataWindow }) : null), [seeded.status, dwKey]);
+
+  // Oldest finished workout: gives the "All" window its real start date (matches the context badge).
+  const earliestMs = useLiveQuery(async () => {
+    const ws = await db.workout.toArray();
+    let min: number | null = null;
+    for (const w of ws) if (w.deletedAt === null && w.endedAt !== null && (min === null || w.startedAt < min)) min = w.startedAt;
+    return min;
+  }, []);
 
   const count = messages?.length ?? 0;
   useEffect(() => {
@@ -219,7 +228,7 @@ export function CoachChat() {
 
       <div className="mt-3 rounded-xl border border-border bg-surface p-2" data-testid="coach-window">
         <p className="mb-1 px-0.5 text-xs font-medium text-muted">Data window the Coach sees</p>
-        <DataWindowPicker value={dw} onChange={setDw} earliestMs={null} testId="coach-window-picker" />
+        <DataWindowPicker value={dw} onChange={setDw} earliestMs={earliestMs ?? null} testId="coach-window-picker" />
       </div>
 
       <details className="mt-3 rounded-xl border border-border bg-surface text-sm">

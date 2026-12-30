@@ -63,15 +63,14 @@ export async function deleteBodyweight(id: string, d: SwoleDB = db): Promise<voi
   if (cur && cur.metric === BODYWEIGHT_METRIC) await softDelete(d.bodyMetric, id);
 }
 
-/** Bodyweight (kg) in force at `ms`: latest entry at or before it, else the first entry (null if none). */
+/** Bodyweight (kg) in force at `ms`: latest entry at or before it (null if none; future entries are never used). */
 export function bodyweightKgAt(entries: BodyweightEntry[], ms: number): number | null {
-  if (!entries.length) return null;
   let cur: BodyweightEntry | null = null;
   for (const e of entries) {
     if (e.at <= ms) cur = e;
     else break;
   }
-  return (cur ?? entries[0]).kg;
+  return cur?.kg ?? null;
 }
 
 /** Entries inside the window, oldest first. */

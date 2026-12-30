@@ -325,11 +325,11 @@ export function buildCoachAnalytics(
   const bwWin = win ? bodyweightInWindow(bwAll, win) : bodyweightInWindow(bwAll, rw);
   const bwSummary = summarizeBodyweight(bwWin);
   const relStrength: CoachAnalytics["relativeStrength"] = [];
-  if (bwWin.length) {
+  if (bwAll.length) {
     for (const id of ids) {
       const best = statsOf.get(id)!.filter((s) => s.topE1rmKg !== null && s.date >= since).sort((a, b) => b.topE1rmKg! - a.topE1rmKg!)[0];
       if (!best) continue;
-      const bw = bodyweightKgAt(bwWin, best.date);
+      const bw = bodyweightKgAt(bwAll, best.date);
       const ratio = relativeStrength(best.topE1rmKg, bw);
       if (ratio !== null && bw !== null) relStrength.push({ exercise: name(id), e1rm: u1(best.topE1rmKg!), bodyweight: u1(bw), ratio });
     }

@@ -9,13 +9,12 @@ import {
   hasWorkingSets,
   loadTrainingData,
   recentPrs,
-  stalledLifts,
   volumeBuckets,
   weekStart,
   type Granularity,
 } from "@/lib/analytics";
 import { filterWindow, inWindow, resolveWindow, windowToQuery } from "@/lib/dataWindow";
-import { computeBalance, computeConsistency, computeTonnage, computeWarmupRoi } from "@/lib/insights";
+import { computeBalance, computeConsistency, computeTonnage, computeWarmupRoi, windowStalledLifts } from "@/lib/insights";
 import { computeHeatMap } from "@/lib/muscleMap";
 import { roundTo } from "@/lib/units";
 import { useDataWindow } from "@/lib/useDataWindow";
@@ -75,7 +74,7 @@ export function ProgressView() {
 
   // PRs are judged against ALL earlier history, then limited to the window.
   const prs = recentPrs(sessions, now, 36_500).filter((p) => inWindow(p.date, win));
-  const stalled = stalledLifts(sessions.filter((s) => s.date <= win.endMs), win.effEndMs, Math.max(7, win.spanDays));
+  const stalled = windowStalledLifts(sessions, win);
   const name = (id: string) => exercises.get(id)?.name ?? "Unknown exercise";
   const usedIds = [...new Set(sessions.map((s) => s.exerciseId))].sort((a, b) => name(a).localeCompare(name(b)));
   const sel = picked && usedIds.includes(picked) ? picked : null;

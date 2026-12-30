@@ -153,10 +153,21 @@ test("Exercise analytics: rep-range curve, overload badges, URL window, relative
   // no bodyweight yet -> hint
   await expect(ana.getByTestId("relative-strength")).toContainText("Log your bodyweight");
 
-  // Log bodyweight, relative strength appears: best 30D e1RM = 190x5 = 221.67 lbs / 180 lbs = 1.23
+  // Bodyweight logged TODAY must not be applied to older lifts (never use a future bodyweight)
   await page.getByLabel("Bodyweight (lbs)").fill("180");
   await page.getByRole("button", { name: "Log Bodyweight" }).click();
   await expect(page.getByTestId("bodyweight-entry")).toHaveCount(1);
+  await expect(ana.getByTestId("relative-strength-value")).toHaveCount(0);
+  await expect(ana.getByTestId("relative-strength")).toContainText("No bodyweight logged on or before");
+
+  // Log an EARLIER dated bodyweight (20 days ago, before the best session): best 30D e1RM = 190x5 = 221.67 lbs / 180 lbs = 1.23
+  const d = new Date();
+  d.setDate(d.getDate() - 20);
+  const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  await page.getByLabel("Bodyweight date").fill(ymd);
+  await page.getByLabel("Bodyweight (lbs)").fill("180");
+  await page.getByRole("button", { name: "Log Bodyweight" }).click();
+  await expect(page.getByTestId("bodyweight-entry")).toHaveCount(2);
   await expect(ana.getByTestId("relative-strength-value")).toHaveText("1.23× BW");
 
   // the exercise page honours the window query from the Progress link

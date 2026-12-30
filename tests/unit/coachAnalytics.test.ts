@@ -105,6 +105,33 @@ describe("coach structured analytics", () => {
     expect(size(small)).toBeLessThanOrEqual(12_000);
   });
 
+  it("fitContext never exceeds the cap, even with pathologically long names", async () => {
+    const db = await freshDb();
+    await addWorkout(db, t(3), [[BENCH, [[100, 5]]]]);
+    const ctx = await buildCoachContext(db, NOW);
+    const huge = "X".repeat(40_000);
+    ctx.analytics.signals.deload = { recommended: true, reasons: [huge, huge] };
+    ctx.unitNote = huge;
+    ctx.availableExercises.note = huge;
+    const out = fitContext(ctx, COACH_MAX_CONTEXT_CHARS);
+    expect(new TextEncoder().encode(JSON.stringify(out)).length).toBeLessThanOrEqual(COACH_MAX_CONTEXT_CHARS);
+  });
+
+  it("fitContext stays under the cap with a genuinely long custom exercise name", async () => {
+    const db = await freshDb();
+    const long = "Custom Lift ".repeat(5_000); // ~60 KB name
+    const ex = (await db.exercise.toArray()).find((e) => e.name === BENCH)!;
+    await db.exercise.update(ex.id, { name: long });
+    await addWorkout(db, t(3), [[long, [[100, 5]]]]);
+    const ctx = await buildCoachContext(db, NOW);
+    for (const max of [COACH_MAX_CONTEXT_CHARS, 5_000, 2_000]) {
+      const out = fitContext(ctx, max);
+      expect(new TextEncoder().encode(JSON.stringify(out)).length).toBeLessThanOrEqual(max);
+      expect(out.recentWorkouts).toBeInstanceOf(Array);
+      expect(out.analytics.exercises).toBeInstanceOf(Array);
+    }
+  });
+
   it("the system prompt tells the coach to use real analytics numbers", () => {
     const p = buildSystemPrompt("chat");
     expect(p).toMatch(/analytics/);

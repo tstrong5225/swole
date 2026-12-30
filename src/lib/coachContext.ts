@@ -594,5 +594,60 @@ export function fitContext(input: CoachContext, max: number = COACH_MAX_CONTEXT_
     ctx.weeklyVolume = [];
     ctx.truncationNote = "Some sections were left out to keep the request small.";
   }
+  // Hard guarantee: pathological user-controlled strings (e.g. huge custom exercise names inside
+  // reasons/notes) must never push the result past the cap. Trim, then drop, the remaining free text.
+  if (size() > max && an) {
+    an.signals = { ...an.signals, deload: { ...an.signals.deload, reasons: an.signals.deload.reasons.map((r) => trunc(r, 120)).slice(0, 1) } };
+  }
+  if (size() > max && an) an.signals = { ...an.signals, deload: { ...an.signals.deload, reasons: [] } };
+  if (size() > max) {
+    ctx.recentWorkouts = [];
+    ctx.personalRecords = [];
+    ctx.trends = [];
+    ctx.templates = [];
+    ctx.muscleBalance = [];
+    ctx.weeklyVolume = [];
+    names.names = [];
+    names.truncated = true;
+    if (ctx.analytics) {
+      const a = ctx.analytics;
+      a.exercises = [];
+      a.stalledLifts = [];
+      a.lastSessions = [];
+      a.repRangePrs = [];
+      a.relativeStrength = [];
+      a.bodyweight = null;
+      a.drilldown = undefined;
+      a.warmupComparison = { ...a.warmupComparison, byExercise: [] };
+    }
+    ctx.truncationNote = "Most sections were left out to keep the request small.";
+  }
+  // Absolute last resort: the fixed-shape remainder only holds short app-generated strings; if some
+  // other field is still oversized, shorten every remaining string value so the cap always holds.
+  if (size() > max) {
+    const shrink = (v: unknown, len: number): unknown => {
+      if (typeof v === "string") return trunc(v, len);
+      if (Array.isArray(v)) return v.map((x) => shrink(x, len));
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shrink(x, len)]));
+      return v;
+    };
+    for (const len of [200, 80, 24, 8]) {
+      const small = shrink(ctx, len) as CoachContext;
+      Object.assign(ctx, small);
+      if (size() <= max) break;
+    }
+  }
+  // Unconditional fallback: keep the CoachContext shape (every key, number, boolean and null) but
+  // empty every remaining array and string. The shape has no user-keyed maps, so this is bounded.
+  if (size() > max) {
+    const skeleton = (v: unknown): unknown => {
+      if (typeof v === "string") return "";
+      if (Array.isArray(v)) return [];
+      if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, skeleton(x)]));
+      return v;
+    };
+    Object.assign(ctx, skeleton(ctx) as CoachContext);
+    ctx.truncationNote = "Context was reduced to totals only to keep the request small.";
+  }
   return ctx;
 }
