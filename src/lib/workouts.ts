@@ -5,6 +5,7 @@ import {
   hasData,
   isValidRir,
   missingForComplete,
+  matchPreviousSets,
   moveInOrder,
   pickPreviousSet,
 } from "./workoutLogic";
@@ -419,7 +420,7 @@ export async function moveExercise(
 
 // ---- sets ---------------------------------------------------------------------
 
-/** Insert a set (inside a tx covering `tables(d)`), prefilled from this workout, else history. */
+/** Insert a set (inside a tx covering `tables(d)`), prefilled from the correlating previous-session set. */
 async function insertSet(
   we: WorkoutExercise,
   d: SwoleDB,
@@ -433,8 +434,19 @@ async function insertSet(
       .filter(alive)
       .toArray()
   ).sort((a, b) => a.order - b.order);
-  let src: WorkoutSet | null = mine.at(-1) ?? null;
-  if (!src) {
+  // New sets are working sets: correlate with previous working set #N (N = working sets already
+  // here + 1), exactly as the PREV column does (matchPreviousSets), so warm-ups never shift it.
+  const prevSets = await previousSessionSets(we.exerciseId, we.workoutId, d);
+  const matched = matchPreviousSets(
+    [...mine, { setType: "normal" as const }],
+    prevSets,
+  ).at(-1);
+  // Beyond what last session had: carry forward the preceding working set of this session
+  // (keeps the user's edits), else the preceding set of any kind.
+  const preceding = [...mine].reverse().find((x) => x.setType !== "warmup") ?? mine.at(-1) ?? null;
+  let src: WorkoutSet | null = matched ?? preceding;
+  if (!src && !prevSets.length) {
+    // No history: a duplicate entry of the same exercise may seed from its sibling's completed sets.
     const sibs = await d.workoutExercise
       .where("workoutId")
       .equals(we.workoutId)
@@ -451,9 +463,7 @@ async function insertSet(
             .toArray()
         ).sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0))
       : [];
-    src =
-      pickPreviousSet(sibSets) ??
-      (await previousSetFor(we.exerciseId, we.workoutId, d));
+    src = pickPreviousSet(sibSets);
   }
   const set = newRow(
     {
